@@ -13,6 +13,16 @@ contributors also need are moved to `DEVELOPMENT.md` and
 `CONTRIBUTING.md`. `make check-guidelines`, now part of `make check`
 and the Markdown workflow, keeps that format.
 
+### `make check` checks that tool and crate names are in backticks
+
+The documentation set tool and crate names in backticks in some places
+and plain in others, where they ran into the words around them. Every README and the other Markdown
+files now set them in backticks, as `CLAUDE.md` asks, and
+`make check-names` (`scripts/names/check_names.py`), now part of
+`make check` and the Markdown workflow, reports a name written plain.
+Headings, code, URLs and paths are left alone, as are released
+`CHANGELOG.md` entries. Resolves #289.
+
 ### `make check` lints Markdown
 
 A Markdown file that broke the linter's rules, such as a code fence

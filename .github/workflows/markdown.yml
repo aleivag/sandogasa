@@ -3,12 +3,14 @@
 # a linter.
 name: Markdown
 
+# Cargo.toml and the names check's script are in the paths too: the
+# check takes its names from the workspace members.
 on:
   pull_request:
-    paths: ['**.md']
+    paths: ['**.md', 'Cargo.toml', 'scripts/names/check_names.py']
   push:
     branches: [main]
-    paths: ['**.md']
+    paths: ['**.md', 'Cargo.toml', 'scripts/names/check_names.py']
 
 permissions:
   contents: read
@@ -26,3 +28,5 @@ jobs:
       # The agent guidelines' own format: a bold rule per bullet, short
       # bullets, history in Background: sub-bullets.
       - run: make check-guidelines
+      # Tool and crate names in backticks in prose (CLAUDE.md).
+      - run: make check-names

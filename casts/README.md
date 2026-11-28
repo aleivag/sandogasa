@@ -11,7 +11,7 @@ terminal instead: `asciinema play casts/<name>.cast`.
 
 | Recording | Shows |
 | --- | --- |
-| `cbspkg-build-promote.cast` | cbspkg 0.28.2 building rasdaemon 1.0.0-2 for CentOS Hyperscale 10, both variants, and promoting the builds to testing |
+| `cbspkg-build-promote.cast` | `cbspkg` 0.28.2 building rasdaemon 1.0.0-2 for CentOS Hyperscale 10, both variants, and promoting the builds to testing |
 
 ## Recording one
 

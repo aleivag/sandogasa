@@ -119,6 +119,14 @@ check-guidelines: ## Check that the agent guidelines (CLAUDE.md) stay easy to ve
 check-guidelines-test: ## Test check-guidelines's script
 	python3 -B -m unittest discover -s scripts/guidelines
 
+.PHONY: check-names
+check-names: ## Check that tool and crate names are in backticks in the docs
+	python3 -B scripts/names/check_names.py
+
+.PHONY: check-names-test
+check-names-test: ## Test check-names's script
+	python3 -B -m unittest discover -s scripts/names
+
 .PHONY: check-deprecated
 check-deprecated: ## Fail on deprecated API use, with all features on
 	./scripts/check-deprecated.sh
@@ -160,8 +168,10 @@ check: ## Everything a pull request should pass
 	$(MAKE) spell
 	$(MAKE) check-markdown
 	$(MAKE) check-guidelines
+	$(MAKE) check-names
 	$(MAKE) trajectory-test
 	$(MAKE) check-guidelines-test
+	$(MAKE) check-names-test
 	$(MAKE) packaging-test
 
 .PHONY: release-checks

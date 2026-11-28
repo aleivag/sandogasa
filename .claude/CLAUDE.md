@@ -213,6 +213,9 @@ releases and the tracker to the maintainers. In particular:
   words around them, as a command name does in bold in a man page.
   Headings keep them plain, since backticks change a heading's
   anchor, and so does a heading quoted as a section name.
+  `make check-names` (in `make check` and the Markdown workflow)
+  checks it; a line that must stay plain (a sample tag message)
+  carries `<!-- plain names -->`.
 
 ## Code style
 - **Run `cargo fmt` before every commit.**
