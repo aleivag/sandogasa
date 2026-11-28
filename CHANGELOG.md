@@ -496,6 +496,15 @@ Within a run the answer is remembered, so the checks do not each ask.
 This applies to every user of `NvdCache`: `fedora-cve-triage`,
 `cpu-sig-tracker` and `ebranch`.
 
+### sandogasa-cbs: telling a RHEL issue its Proposed Update is released
+
+New module `rhel_jira`, for `cbspkg` and `cpu-sig-tracker` (#156):
+the key from a Proposed Updates branch (`key_from_branch`), the
+comment announcing a released build (`comment`), and whether to post
+it (`plan` over what `look_up` read, then `post`), skipping a
+restricted issue, one whose comments already name the build, and a run
+without a Jira token. Refs #156.
+
 ### sandogasa-jira: an issue's security level and its comments
 
 A caller could read an issue but not see whether it was restricted, nor

@@ -5,7 +5,9 @@ that work for CentOS SIGs: which collection a SIG's dist-git branch
 builds into, that collection's build target and tags, the GitLab group
 holding the SIG's package repositories, the mock config matching its
 buildroot, the login CBS's `cbs` koji profile needs, moving builds
-between tags, and telling a build's tracking issue what happened to it.
+between tags, telling a build's tracking issue what happened to it,
+and telling the RHEL Jira issue a Proposed Update fixes that it is
+released.
 
 Known SIGs: Hyperscale and Proposed Updates.
 
@@ -133,6 +135,18 @@ package. What the comments need from the package's git checkout comes
 through `notify::Checkout`, which the calling tool implements.
 `notify::one_line` puts an error or a command on one line, without
 backticks, for a code span in a comment.
+
+`rhel_jira` tells the RHEL Jira issue a Proposed Update fixes that a
+build carrying the fix is released, since RHEL users follow the issue
+there rather than the SIG's tracking issue. `key_from_branch` reads the
+issue's key from the branch (`c10s-proposed-RHEL-306261`), `comment`
+drafts the comment (the build, how to install it, and the tracking
+issue), and `plan` decides from what `look_up` read whether to post it:
+not on a restricted issue, one with a security level, nor when an
+earlier comment already names the build, nor without a token to post
+with. `Plan::describe` shows the decision and `post` posts the comment.
+The caller logs in (`sandogasa_jira::JiraClient::for_site`) and blocks
+on the futures (`sandogasa_cli::block_on`).
 
 `issue_table` draws the version table `hs-relmon` puts in a Hyperscale
 issue (`render`, with each release's rows from `hyperscale_rows`) and

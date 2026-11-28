@@ -2034,12 +2034,15 @@ dependencies = [
  "sandogasa-depcheck",
  "sandogasa-depfilter",
  "sandogasa-gitlab",
+ "sandogasa-jira",
  "sandogasa-kojihub",
  "sandogasa-rpmvercmp",
  "serde",
  "serde_json",
  "serial_test",
  "tempfile",
+ "tokio",
+ "wiremock",
 ]
 
 [[package]]

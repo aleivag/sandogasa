@@ -1,0 +1,457 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Telling a RHEL Jira issue that a Proposed Update fixing it is
+//! released (#156): RHEL users follow the issue in Jira, not the SIG's
+//! tracking issue on GitLab, so the issue gets one comment per released
+//! build, saying how to install it.
+//!
+//! What is the SIG's here: the issue's key, which a Proposed Updates
+//! branch carries in its name (`c10s-proposed-RHEL-306261`), the
+//! comment's text, and when not to comment. A restricted issue (one
+//! with a security level, such as an embargoed security issue) is left
+//! alone, since its watchers may be the only people meant to know of
+//! the fix yet; and a build an earlier comment already names, whoever
+//! posted it, is not announced again, as Jira comments cannot carry a
+//! hidden marker the way GitLab's do. Reading and posting go through
+//! [`sandogasa_jira`]; the caller logs in and blocks on the futures.
+
+use sandogasa_jira::{Comment, Issue, JiraClient};
+
+/// What to do on one RHEL issue about one released build.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Plan {
+    /// Post `body` on the issue.
+    Post {
+        key: String,
+        nvr: String,
+        body: String,
+    },
+    /// Leave the issue alone, for `reason`.
+    Skip {
+        key: String,
+        nvr: String,
+        reason: Skip,
+    },
+}
+
+/// Why an issue gets no comment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Skip {
+    /// It has this security level, so not everyone may read it.
+    Restricted(String),
+    /// An earlier comment already names the build.
+    Mentioned,
+    /// Jira answered that there is no such issue, or none these
+    /// credentials can see.
+    NotVisible,
+    /// There is no Jira token to post with.
+    NoToken,
+    /// The issue could not be read: the error, rendered.
+    Lookup(String),
+}
+
+impl Plan {
+    /// The issue's key.
+    pub fn key(&self) -> &str {
+        match self {
+            Plan::Post { key, .. } | Plan::Skip { key, .. } => key,
+        }
+    }
+
+    /// The build the comment is about.
+    pub fn nvr(&self) -> &str {
+        match self {
+            Plan::Post { nvr, .. } | Plan::Skip { nvr, .. } => nvr,
+        }
+    }
+
+    /// For a person: the comment as it will be posted, indented under a
+    /// line naming the issue, or why there is none. `set_up` is the
+    /// command that sets up a Jira token (`cpu-sig-tracker config`),
+    /// for the hint on a missing one.
+    pub fn describe(&self, set_up: &str) -> String {
+        match self {
+            Plan::Post { key, body, .. } => {
+                let indented: Vec<String> = body
+                    .lines()
+                    .map(|l| {
+                        if l.is_empty() {
+                            String::new()
+                        } else {
+                            format!("    {l}")
+                        }
+                    })
+                    .collect();
+                format!(
+                    "Comment on {key} ({}):\n{}\n",
+                    browse_url(key),
+                    indented.join("\n")
+                )
+            }
+            Plan::Skip { key, nvr, reason } => {
+                let why = match reason {
+                    Skip::Restricted(level) => format!("it is restricted ({level})"),
+                    Skip::Mentioned => format!("a comment there already names {nvr}"),
+                    Skip::NotVisible => "Jira shows no such issue to this account".to_string(),
+                    Skip::NoToken => format!(
+                        "there is no Jira token to post with (`{set_up}` sets the one the \
+                         sandogasa tools share)"
+                    ),
+                    Skip::Lookup(e) => format!("it could not be read: {e}"),
+                };
+                format!("No comment on {key}: {why}.\n")
+            }
+        }
+    }
+}
+
+/// The RHEL Jira site.
+pub const SITE: &str = "https://redhat.atlassian.net";
+
+/// The issue's page, for a person to open.
+pub fn browse_url(key: &str) -> String {
+    format!("{SITE}/browse/{key}")
+}
+
+/// The RHEL issue a Proposed Updates branch is for:
+/// `c10s-proposed-RHEL-306261` → `RHEL-306261`. `None` for a branch
+/// keyed by a CVE or an advisory, or not a Proposed Updates branch.
+pub fn key_from_branch(branch: &str) -> Option<&str> {
+    let (_, key) = branch.split_once("-proposed-")?;
+    let number = key.strip_prefix("RHEL-")?;
+    (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())).then_some(key)
+}
+
+/// The comment announcing `nvr`, released for `release` (`c10s`), in
+/// the wiki markup Jira's v2 API takes: the build, how to install it,
+/// and where the SIG tracks it, when there is a tracking issue.
+pub fn comment(nvr: &str, release: &str, package: &str, tracking_url: Option<&str>) -> String {
+    let stream = release.trim_start_matches('c').trim_end_matches('s');
+    let tracked = match tracking_url {
+        Some(url) => format!("The SIG tracks the update in [its tracking issue|{url}]; more"),
+        None => "More".to_string(),
+    };
+    format!(
+        "The CentOS Proposed Updates SIG has released {nvr} for CentOS Stream {stream}, \
+         with the fix for this issue. To install it:\n\n\
+         {{noformat}}\n\
+         sudo dnf install centos-release-proposed_updates\n\
+         sudo dnf upgrade {package}\n\
+         {{noformat}}\n\n\
+         {tracked} about the repository, including enabling CRB, at \
+         https://sigs.centos.org/proposed_updates/content/repositories/\n"
+    )
+}
+
+/// Whether `body`, a comment as Jira gives it back, names `nvr` as a
+/// whole: not as the start of a longer NVR (`…el10_1`), and whatever
+/// backslash escapes Jira added in turning the comment back into wiki
+/// markup (`2\~proposed`).
+pub fn mentions(body: &str, nvr: &str) -> bool {
+    let text = body.replace('\\', "");
+    let part = |c: char| c.is_alphanumeric() || "-_.~+^".contains(c);
+    text.match_indices(nvr).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let mut after = text[at + nvr.len()..].chars();
+        let ends = match after.next() {
+            None => true,
+            // A sentence's full stop, not a longer release.
+            Some('.') => !after.next().is_some_and(char::is_alphanumeric),
+            Some(c) => !part(c),
+        };
+        !before.is_some_and(part) && ends
+    })
+}
+
+/// What to do on the issue `key` about `nvr`, given what reading it
+/// found (`Ok(None)` when Jira showed no such issue) and whether there
+/// is a token to post with. A restricted issue is left alone first,
+/// whatever else holds; an issue hidden from a run with no token is
+/// put down to the missing token, which is what to fix.
+pub fn plan(
+    key: &str,
+    nvr: &str,
+    body: String,
+    looked_up: Result<Option<(Issue, Vec<Comment>)>, String>,
+    can_post: bool,
+) -> Plan {
+    let skip = |reason| Plan::Skip {
+        key: key.to_string(),
+        nvr: nvr.to_string(),
+        reason,
+    };
+    let (issue, comments) = match looked_up {
+        Err(e) => return skip(Skip::Lookup(e)),
+        Ok(None) if !can_post => return skip(Skip::NoToken),
+        Ok(None) => return skip(Skip::NotVisible),
+        Ok(Some(found)) => found,
+    };
+    if let Some(level) = issue.security_level() {
+        return skip(Skip::Restricted(level.to_string()));
+    }
+    if comments.iter().any(|c| mentions(&c.body, nvr)) {
+        return skip(Skip::Mentioned);
+    }
+    if !can_post {
+        return skip(Skip::NoToken);
+    }
+    Plan::Post {
+        key: key.to_string(),
+        nvr: nvr.to_string(),
+        body,
+    }
+}
+
+/// Read the issue `key` and its comments, for [`plan`]: `Ok(None)` when
+/// Jira shows no such issue.
+pub async fn look_up(
+    client: &JiraClient,
+    key: &str,
+) -> Result<Option<(Issue, Vec<Comment>)>, String> {
+    let Some(issue) = client.issue(key).await.map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    let comments = client.comments(key).await.map_err(|e| e.to_string())?;
+    Ok(Some((issue, comments)))
+}
+
+/// Post a planned comment; a skipped one posts nothing.
+pub async fn post(client: &JiraClient, plan: &Plan) -> Result<(), String> {
+    match plan {
+        Plan::Post { key, body, .. } => client.add_comment(key, body).await.map(|_| ()),
+        Plan::Skip { .. } => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wiremock::matchers::{body_json, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    const NVR: &str = "rsync-3.5.0-2~proposed.el10";
+
+    fn issue(security: Option<&str>) -> Issue {
+        serde_json::from_value(serde_json::json!({
+            "key": "RHEL-306261",
+            "fields": {
+                "summary": "s",
+                "status": {"name": "New"},
+                "security": security.map(|name| serde_json::json!({"name": name})),
+            }
+        }))
+        .unwrap()
+    }
+
+    fn said(body: &str) -> Comment {
+        serde_json::from_value(serde_json::json!({"id": "1", "body": body})).unwrap()
+    }
+
+    fn decide(found: Result<Option<(Issue, Vec<Comment>)>, String>, can_post: bool) -> Plan {
+        plan("RHEL-306261", NVR, "BODY".into(), found, can_post)
+    }
+
+    fn reason(p: Plan) -> Skip {
+        match p {
+            Plan::Skip { reason, .. } => reason,
+            Plan::Post { .. } => panic!("expected a skip"),
+        }
+    }
+
+    #[test]
+    fn the_key_comes_from_a_rhel_branch_only() {
+        assert_eq!(
+            key_from_branch("c10s-proposed-RHEL-306261"),
+            Some("RHEL-306261")
+        );
+        assert_eq!(key_from_branch("c9s-proposed-CVE-2026-1234"), None);
+        assert_eq!(key_from_branch("c9s-proposed-ALSA-2026-1234"), None);
+        assert_eq!(key_from_branch("c10s-proposed-RHEL-"), None);
+        assert_eq!(key_from_branch("c10s-proposed-RHEL-12a"), None);
+        assert_eq!(key_from_branch("c10s-hs"), None);
+    }
+
+    #[test]
+    fn the_comment_says_how_to_install_and_where_it_is_tracked() {
+        let url = "https://gitlab.com/CentOS/proposed_updates/rpms/rsync/-/work_items/1";
+        assert_eq!(
+            comment(NVR, "c10s", "rsync", Some(url)),
+            "The CentOS Proposed Updates SIG has released rsync-3.5.0-2~proposed.el10 for \
+             CentOS Stream 10, with the fix for this issue. To install it:\n\n\
+             {noformat}\n\
+             sudo dnf install centos-release-proposed_updates\n\
+             sudo dnf upgrade rsync\n\
+             {noformat}\n\n\
+             The SIG tracks the update in [its tracking issue|https://gitlab.com/CentOS/\
+             proposed_updates/rpms/rsync/-/work_items/1]; more about the repository, \
+             including enabling CRB, at \
+             https://sigs.centos.org/proposed_updates/content/repositories/\n"
+        );
+        let untracked = comment("rsync-3.5.0-2~proposed.el9", "c9s", "rsync", None);
+        assert!(untracked.contains("for CentOS Stream 9, "), "{untracked}");
+        assert!(
+            untracked.contains("\n\nMore about the repository"),
+            "{untracked}"
+        );
+    }
+
+    #[test]
+    fn a_visible_open_issue_not_told_yet_gets_the_comment() {
+        let p = decide(Ok(Some((issue(None), vec![said("unrelated")]))), true);
+        assert_eq!(
+            p,
+            Plan::Post {
+                key: "RHEL-306261".into(),
+                nvr: NVR.into(),
+                body: "BODY".into()
+            }
+        );
+        assert_eq!((p.key(), p.nvr()), ("RHEL-306261", NVR));
+    }
+
+    #[test]
+    fn a_restricted_issue_is_left_alone_before_anything_else() {
+        let found = Ok(Some((
+            issue(Some("Embargoed Security Issue")),
+            vec![said(NVR)],
+        )));
+        assert_eq!(
+            reason(decide(found, false)),
+            Skip::Restricted("Embargoed Security Issue".into())
+        );
+    }
+
+    #[test]
+    fn a_build_already_named_is_not_announced_again() {
+        let found = Ok(Some((
+            issue(None),
+            vec![said(&format!("Fixed in {NVR}, see ..."))],
+        )));
+        assert_eq!(reason(decide(found, true)), Skip::Mentioned);
+    }
+
+    #[test]
+    fn without_a_token_or_the_issue_nothing_is_posted() {
+        assert_eq!(
+            reason(decide(Ok(Some((issue(None), vec![]))), false)),
+            Skip::NoToken
+        );
+        assert_eq!(reason(decide(Ok(None), true)), Skip::NotVisible);
+        // Hidden from an anonymous reader: the token is what is missing.
+        assert_eq!(reason(decide(Ok(None), false)), Skip::NoToken);
+        assert_eq!(
+            reason(decide(Err("timed out".into()), true)),
+            Skip::Lookup("timed out".into())
+        );
+    }
+
+    #[test]
+    fn a_build_is_named_as_a_whole_and_through_escapes() {
+        assert!(mentions(&format!("Fixed in {NVR}."), NVR));
+        assert!(mentions(NVR, NVR));
+        assert!(mentions(&format!("({NVR}) works"), NVR));
+        assert!(mentions(
+            "Fixed in rsync-3.5.0-2\\~proposed.el10, thanks",
+            NVR
+        ));
+        assert!(!mentions(&format!("{NVR}_1 is broken"), NVR));
+        assert!(!mentions(&format!("{NVR}.1 is broken"), NVR));
+        assert!(!mentions(&format!("x{NVR}"), NVR));
+        assert!(!mentions("rsync-3.5.0-1~proposed.el10", NVR));
+    }
+
+    #[test]
+    fn a_plan_describes_itself() {
+        let post = Plan::Post {
+            key: "RHEL-1".into(),
+            nvr: NVR.into(),
+            body: "Line one.\n\nLine two.\n".into(),
+        };
+        assert_eq!(
+            post.describe("cbspkg"),
+            "Comment on RHEL-1 (https://redhat.atlassian.net/browse/RHEL-1):\n    Line one.\n\n    Line two.\n"
+        );
+        let skip = |reason| Plan::Skip {
+            key: "RHEL-1".into(),
+            nvr: NVR.into(),
+            reason,
+        };
+        assert_eq!(
+            skip(Skip::Restricted("Red Hat Employee".into())).describe("cbspkg"),
+            "No comment on RHEL-1: it is restricted (Red Hat Employee).\n"
+        );
+        assert_eq!(
+            skip(Skip::Mentioned).describe("cbspkg"),
+            format!("No comment on RHEL-1: a comment there already names {NVR}.\n")
+        );
+        assert!(
+            skip(Skip::NoToken)
+                .describe("cpu-sig-tracker config")
+                .contains("(`cpu-sig-tracker config` sets the one the sandogasa tools share)")
+        );
+        assert!(
+            skip(Skip::NotVisible)
+                .describe("x")
+                .contains("no such issue")
+        );
+        assert!(
+            skip(Skip::Lookup("503".into()))
+                .describe("x")
+                .contains("could not be read: 503")
+        );
+    }
+
+    #[tokio::test]
+    async fn the_issue_and_its_comments_are_read_and_the_comment_posted() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/rest/api/2/issue/RHEL-306261"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "key": "RHEL-306261",
+                "fields": {"summary": "s", "status": {"name": "New"}},
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/rest/api/2/issue/RHEL-306261/comment"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "startAt": 0, "maxResults": 50, "total": 1,
+                "comments": [{"id": "9", "body": "earlier"}],
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/rest/api/2/issue/RHEL-306261/comment"))
+            .and(body_json(serde_json::json!({"body": "BODY"})))
+            .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({"id": "10"})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = JiraClient::new(&server.uri());
+        let found = look_up(&client, "RHEL-306261").await;
+        let p = plan("RHEL-306261", NVR, "BODY".into(), found, true);
+        assert!(matches!(p, Plan::Post { .. }));
+        post(&client, &p).await.unwrap();
+        // A skip posts nothing (the mock above expects one post only).
+        let skip = Plan::Skip {
+            key: "RHEL-306261".into(),
+            nvr: NVR.into(),
+            reason: Skip::Mentioned,
+        };
+        post(&client, &skip).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_issue_jira_does_not_show_is_none() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/rest/api/2/issue/RHEL-9"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        let client = JiraClient::new(&server.uri());
+        assert!(look_up(&client, "RHEL-9").await.unwrap().is_none());
+    }
+}
