@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### cpu-sig-tracker status --refresh sets the stage:: label from the SIG's build
+
+A build promoted with plain `cbs tag-build` rather than `cbspkg
+promote` left its tracking issue labeled with the stage it had left:
+git's 2.52.1 builds, released on 2026-11-13, kept `stage::testing` on
+both issues, and `status --refresh`, which reads the SIG's `-release`
+and `-testing` builds, set only the `security` and `priority::`
+labels. It now also sets the `stage::` label the SIG's build calls
+for, `stage::release` or `stage::testing`, taking off the other, and
+without `--refresh` notes a label behind the build like any other
+drift. A build tagged after a rejection replaces `stage::rejected`
+too, while an issue labeled `stage::retired` keeps that label. An
+issue whose body names no merge request, which the refresh otherwise
+leaves alone, still gets its stage label. A stage label neither the
+project nor the SIG's group defines is left off with a warning, as
+adding it by name would make a project label; each project's labels
+are read once per run. The decision is
+`sandogasa_cbs::tracking::stage_label_change`, for `hs-relmon` to
+share. Resolves #293.
+
 ### cpu-sig-tracker used no Jira token when one was kept for the shared email
 
 `cpu-sig-tracker` read Jira anonymously, and `ping` reported "no Jira

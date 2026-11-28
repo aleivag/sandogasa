@@ -445,7 +445,7 @@ Restrict the check to a single release (e.g. `c10s`)
 With \-\-refresh, also process closed tracking issues — backfill their start_date / due_date and reconcile their work\-item status against the current JIRA resolution (e.g. Done → Won\*(Aqt do when JIRA was retroactively flipped). Body content is left alone. No\-op without \-\-refresh
 .TP
 \fB\-\-refresh\fR
-Rewrite tracking issue bodies to the standardized format, refreshing the MR state and JIRA status lines to their current values. Normalizes legacy bodies and keeps already\-standard bodies up to date. Mutates GitLab state; off by default
+Rewrite tracking issue bodies to the standardized format, refreshing the MR state and JIRA status lines to their current values. Normalizes legacy bodies and keeps already\-standard bodies up to date, and sets the labels (security, priority, and the stage of the SIG\*(Aqs build). Mutates GitLab state; off by default
 .SH CHECKS
 .TP
 \fB\-\-no\-unbuilt\fR

@@ -652,7 +652,16 @@ the `security` label when it has no type label, and the `priority::`
 label for its RHEL issues' priority, else its CVEs' rating, replacing
 one that no longer matches. A CVE line that says "not rated yet" is
 rated again, so the line and the priority follow once a source rates
-the CVE.
+the CVE. The `stage::` label follows the SIG's build: `stage::release`
+when it is released, `stage::testing` when its newest build waits in
+`-testing`, replacing the other, as `cbspkg` sets it when it promotes
+a build; a build promoted with plain `cbs` leaves it behind. It also
+replaces `stage::rejected`, as a build tagged now is not the one
+untagged; an issue labeled `stage::retired` keeps that label. This
+holds for an issue whose body names no merge request too, which is
+otherwise left as it is. A stage label neither the project nor the
+SIG's group defines is not set, with a warning. Without `--refresh`, a label behind the build is noted,
+like any other drift.
 `--include-closed` extends the refresh scan to historical tracking
 issues so their dates can be backfilled after the fact.
 

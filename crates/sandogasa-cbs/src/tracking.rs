@@ -249,6 +249,41 @@ pub fn stage_label(stage: Stage) -> Option<&'static str> {
     }
 }
 
+/// A change to an issue's `stage::` label: the label to add, and the
+/// ones it replaces.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StageLabelChange {
+    pub add: &'static str,
+    pub remove: Vec<&'static str>,
+}
+
+/// What brings an issue's `labels` in line with `stage`, the stage the
+/// SIG's current build is at, for a build that reached it without the
+/// tool that labels it (#293): the stage's label, replacing the other
+/// stage's and `stage::rejected`, since a build tagged now is not the
+/// one that was rejected (untagging took that one out). `None` when the
+/// labels already say so, when the stage has no label, and on an issue
+/// labeled `stage::retired`, which a person settles.
+pub fn stage_label_change(labels: &[String], stage: Stage) -> Option<StageLabelChange> {
+    let add = stage_label(stage)?;
+    let has = |label: &str| labels.iter().any(|l| l == label);
+    if has(RETIRED) {
+        return None;
+    }
+    let remove: Vec<&'static str> = [stage_label(Stage::Testing), stage_label(Stage::Release)]
+        .into_iter()
+        .flatten()
+        .chain([REJECTED])
+        .filter(|l| *l != add && has(l))
+        .collect();
+    (!has(add) || !remove.is_empty()).then_some(StageLabelChange { add, remove })
+}
+
+/// The labels an untag leaves ([`untag_label`]): a rejected build's,
+/// which a later build's stage replaces, and a retired update's.
+const REJECTED: &str = "stage::rejected";
+const RETIRED: &str = "stage::retired";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -383,7 +418,49 @@ mod tests {
     fn testing_and_release_have_scoped_labels() {
         assert_eq!(stage_label(Stage::Testing), Some("stage::testing"));
         assert_eq!(stage_label(Stage::Release), Some("stage::release"));
-        assert_eq!(stage_label(Stage::Candidate), None);
+    }
+
+    #[test]
+    fn a_stage_label_follows_the_build_unless_the_update_was_retired() {
+        let labels = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let change = |add, remove: &[&'static str]| {
+            Some(StageLabelChange {
+                add,
+                remove: remove.to_vec(),
+            })
+        };
+        // Released by hand: testing gives way to release.
+        assert_eq!(
+            stage_label_change(&labels(&["c10s", "stage::testing"]), Stage::Release),
+            change("stage::release", &["stage::testing"])
+        );
+        assert_eq!(
+            stage_label_change(&labels(&["c10s"]), Stage::Testing),
+            change("stage::testing", &[])
+        );
+        // Already right, or with both, the other comes off.
+        assert_eq!(
+            stage_label_change(&labels(&["stage::release"]), Stage::Release),
+            None
+        );
+        assert_eq!(
+            stage_label_change(
+                &labels(&["stage::release", "stage::testing"]),
+                Stage::Release
+            ),
+            change("stage::release", &["stage::testing"])
+        );
+        // A rebuild tagged after a rejection replaces it.
+        assert_eq!(
+            stage_label_change(&labels(&["stage::rejected"]), Stage::Testing),
+            change("stage::testing", &["stage::rejected"])
+        );
+        // Retired stays, and -candidate has no label.
+        assert_eq!(
+            stage_label_change(&labels(&["stage::retired"]), Stage::Release),
+            None
+        );
+        assert_eq!(stage_label_change(&labels(&[]), Stage::Candidate), None);
     }
 
     #[test]

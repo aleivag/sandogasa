@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::io::IsTerminal;
 use std::process::ExitCode;
 
+use sandogasa_cbs::Stage;
 use sandogasa_fedrq::Fedrq;
 use sandogasa_koji::{TaggedBuild, list_tagged, parse_nvr};
 use sandogasa_rpmvercmp::compare_evr;
@@ -68,7 +69,8 @@ pub struct StatusArgs {
     /// Rewrite tracking issue bodies to the standardized
     /// format, refreshing the MR state and JIRA status lines
     /// to their current values. Normalizes legacy bodies and
-    /// keeps already-standard bodies up to date. Mutates
+    /// keeps already-standard bodies up to date, and sets the labels
+    /// (security, priority, and the stage of the SIG's build). Mutates
     /// GitLab state; off by default.
     #[arg(long, help_heading = "Writing")]
     pub refresh: bool,
@@ -194,6 +196,9 @@ pub(crate) fn build_rows(args: &StatusArgs) -> Result<Vec<Row>, Box<dyn std::err
     };
 
     let mut rows: Vec<Row> = Vec::new();
+    // Each project's labels, read once for the run, for the stage
+    // labels a refresh sets (the c9s and c10s issues share a project).
+    let mut label_names: HashMap<String, Result<Vec<String>, String>> = HashMap::new();
     for release in &releases {
         let state_filter = if args.include_closed {
             // Pass None → GitLab returns both opened and closed.
@@ -306,6 +311,16 @@ pub(crate) fn build_rows(args: &StatusArgs) -> Result<Vec<Row>, Box<dyn std::err
             } else {
                 pu_nvr.clone()
             };
+            // The stage that build is at, and what the issue's stage::
+            // label needs for it: a build released or tested with plain
+            // cbs, not cbspkg, left the label behind (#293).
+            let sig_stage = if testing_shown {
+                Some(Stage::Testing)
+            } else {
+                pu_nvr.as_ref().map(|_| Stage::Release)
+            };
+            let stage_change = sig_stage
+                .and_then(|s| sandogasa_cbs::tracking::stage_label_change(&issue.labels, s));
             // The build the issue's start date is taken from: the
             // released one, else the one in testing.
             let dated_nvr = crate::builds::sig_build(pu_nvr.as_deref(), testing_nvr.as_deref());
@@ -384,6 +399,15 @@ pub(crate) fn build_rows(args: &StatusArgs) -> Result<Vec<Row>, Box<dyn std::err
                     .and_then(|(_, s)| s.as_deref());
                 jira_suffix_drift(body, j.status.as_deref(), j.resolution.as_deref())
             });
+            // The labels it replaces, when the issue has them.
+            let stage_reason = stage_change.as_ref().map(|c| {
+                let now = if c.remove.is_empty() {
+                    "no stage label".to_string()
+                } else {
+                    format!("labeled {}", c.remove.join(", "))
+                };
+                format!("{now}, where the SIG's build says {}", c.add)
+            });
             let drift_reasons = {
                 let mut reasons: Vec<String> = Vec::new();
                 if parsed.needs_refresh() {
@@ -391,6 +415,9 @@ pub(crate) fn build_rows(args: &StatusArgs) -> Result<Vec<Row>, Box<dyn std::err
                 }
                 if jira_drift {
                     reasons.push("JIRA status drifted from live value".to_string());
+                }
+                if let Some(c) = &stage_reason {
+                    reasons.push(c.clone());
                 }
                 reasons
             };
@@ -405,6 +432,7 @@ pub(crate) fn build_rows(args: &StatusArgs) -> Result<Vec<Row>, Box<dyn std::err
             // Open issues get the full refresh.
             if args.refresh {
                 let project = tracking_project_of(&issue.web_url);
+                let label_project = project.clone();
                 if is_closed {
                     if let Some(project) = project {
                         let has_build =
@@ -515,6 +543,8 @@ pub(crate) fn build_rows(args: &StatusArgs) -> Result<Vec<Row>, Box<dyn std::err
                         )
                         .or_else(|| crate::triage::cve_priority_label(&cve_text))
                         .as_deref(),
+                        stage_change.as_ref(),
+                        &mut label_names,
                     );
                     let changed = maybe_refresh_issue(RefreshCtx {
                         project_path: &project,
@@ -553,12 +583,31 @@ pub(crate) fn build_rows(args: &StatusArgs) -> Result<Vec<Row>, Box<dyn std::err
                         fix_date,
                         args.verbose,
                     );
-                } else if !drift_reasons.is_empty() {
-                    eprintln!(
-                        "skipped {}: {}, and no MR URL found",
-                        issue.web_url,
-                        drift_reasons.join("; "),
-                    );
+                } else {
+                    // The body needs an MR or a source to be rewritten;
+                    // the stage label does not.
+                    if let (Some(project), Some(_)) = (&label_project, &stage_change) {
+                        maybe_refresh_labels(
+                            project,
+                            &issue,
+                            false,
+                            None,
+                            stage_change.as_ref(),
+                            &mut label_names,
+                        );
+                    }
+                    let rest: Vec<&String> = drift_reasons
+                        .iter()
+                        .filter(|r| Some(*r) != stage_reason.as_ref())
+                        .collect();
+                    if !rest.is_empty() {
+                        let rest: Vec<&str> = rest.iter().map(|r| r.as_str()).collect();
+                        eprintln!(
+                            "skipped {}: {}, and no MR URL found",
+                            issue.web_url,
+                            rest.join("; "),
+                        );
+                    }
                 }
             } else if !is_closed && !drift_reasons.is_empty() {
                 eprintln!(
@@ -1282,8 +1331,9 @@ fn label_changes(
     labels: &[String],
     fixes_cve: bool,
     priority: Option<&str>,
+    stage: Option<&sandogasa_cbs::tracking::StageLabelChange>,
 ) -> (Vec<String>, Vec<String>) {
-    let (mut add, remove) = match priority {
+    let (mut add, mut remove) = match priority {
         Some(p) => crate::triage::priority_change(labels, p),
         None => (Vec::new(), Vec::new()),
     };
@@ -1292,6 +1342,10 @@ fn label_changes(
         .any(|t| labels.iter().any(|l| l == t));
     if fixes_cve && !typed {
         add.push("security".to_string());
+    }
+    if let Some(c) = stage {
+        add.push(c.add.to_string());
+        remove.extend(c.remove.iter().map(|l| l.to_string()));
     }
     (add, remove)
 }
@@ -1302,8 +1356,10 @@ fn maybe_refresh_labels(
     issue: &gitlab::Issue,
     fixes_cve: bool,
     priority: Option<&str>,
+    stage: Option<&sandogasa_cbs::tracking::StageLabelChange>,
+    label_names: &mut HashMap<String, Result<Vec<String>, String>>,
 ) {
-    let (add, remove) = label_changes(&issue.labels, fixes_cve, priority);
+    let (mut add, mut remove) = label_changes(&issue.labels, fixes_cve, priority, stage);
     if add.is_empty() && remove.is_empty() {
         return;
     }
@@ -1314,6 +1370,32 @@ fn maybe_refresh_labels(
             return;
         }
     };
+    // A stage label nothing defines is left off, with the stage's
+    // other label, as adding it by name would make a project label.
+    if let Some(c) = stage {
+        let names = label_names
+            .entry(project_path.to_string())
+            .or_insert_with(|| client.label_names().map_err(|e| e.to_string()));
+        let defined = names.as_ref().map(|l| l.iter().any(|n| n == c.add));
+        if !matches!(defined, Ok(true)) {
+            match defined {
+                Err(e) => eprintln!(
+                    "warning: --refresh: cannot read {project_path}'s labels ({e}); {} keeps its stage label",
+                    issue.web_url
+                ),
+                _ => eprintln!(
+                    "warning: --refresh: no {} label exists in {project_path} or the SIG's \
+                     group: create one in the group for {} to get it",
+                    c.add, issue.web_url
+                ),
+            }
+            add.retain(|l| l != c.add);
+            remove.retain(|l| !c.remove.contains(&l.as_str()));
+            if add.is_empty() && remove.is_empty() {
+                return;
+            }
+        }
+    }
     let update = gitlab::IssueUpdate {
         add_labels: (!add.is_empty()).then(|| add.join(",")),
         remove_labels: (!remove.is_empty()).then(|| remove.join(",")),
@@ -3445,7 +3527,8 @@ name = "PackageKit"
             label_changes(
                 &labels(&["c10s", "cpu-sig-tracker"]),
                 true,
-                Some("priority::major")
+                Some("priority::major"),
+                None
             ),
             (
                 vec!["priority::major".to_string(), "security".to_string()],
@@ -3457,7 +3540,8 @@ name = "PackageKit"
             label_changes(
                 &labels(&["bugfix", "priority::minor"]),
                 true,
-                Some("priority::major")
+                Some("priority::major"),
+                None
             ),
             (
                 vec!["priority::major".to_string()],
@@ -3468,11 +3552,31 @@ name = "PackageKit"
             label_changes(
                 &labels(&["security", "priority::major"]),
                 true,
-                Some("priority::major")
+                Some("priority::major"),
+                None
             ),
             (vec![], vec![])
         );
-        assert_eq!(label_changes(&labels(&[]), false, None), (vec![], vec![]));
+        assert_eq!(
+            label_changes(&labels(&[]), false, None, None),
+            (vec![], vec![])
+        );
+        // A build released by hand moves the stage label (#293).
+        assert_eq!(
+            label_changes(
+                &labels(&["stage::testing"]),
+                false,
+                None,
+                Some(&sandogasa_cbs::tracking::StageLabelChange {
+                    add: "stage::release",
+                    remove: vec!["stage::testing"],
+                })
+            ),
+            (
+                vec!["stage::release".to_string()],
+                vec!["stage::testing".to_string()]
+            )
+        );
     }
 
     #[test]
@@ -3565,5 +3669,81 @@ name = "PackageKit"
             not_built: Some(None),
         });
         assert_eq!(again, body);
+    }
+
+    /// A released build moves the issue's stage label, when the group
+    /// defines the label; one nothing defines is left off, not made a
+    /// project label (#293).
+    #[test]
+    #[serial_test::serial]
+    fn refresh_moves_the_stage_label_only_to_a_label_that_exists() {
+        use serde_json::json;
+        use wiremock::matchers::{body_partial_json, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start());
+        let project = "CentOS/proposed_updates/rpms/git";
+        let api = "/api/v4/projects/CentOS%2Fproposed_updates%2Frpms%2Fgit";
+        let labels =
+            |names: &[&str]| {
+                Mock::given(method("GET"))
+                    .and(path(format!("{api}/labels")))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(
+                        names.iter().map(|n| json!({"name": n})).collect::<Vec<_>>(),
+                    ))
+            };
+        rt.block_on(async {
+            labels(&["stage::testing", "stage::release"])
+                .mount(&server)
+                .await;
+            Mock::given(method("PUT"))
+                .and(path(format!("{api}/issues/1")))
+                .and(body_partial_json(json!({
+                    "add_labels": "stage::release",
+                    "remove_labels": "stage::testing",
+                })))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "iid": 1, "title": "t", "state": "opened",
+                    "web_url": "https://gitlab.example/i/1", "assignees": [],
+                })))
+                .expect(1)
+                .mount(&server)
+                .await;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let _guard = crate::test_support::EnvGuard::new(&[
+            ("GITLAB_TOKEN", "test-token"),
+            ("XDG_CONFIG_HOME", &dir.path().to_string_lossy()),
+            ("CPU_SIG_TRACKER_GITLAB_BASE", &server.uri()),
+        ]);
+        let issue: gitlab::Issue = serde_json::from_value(json!({
+            "iid": 1, "title": "git", "state": "opened",
+            "web_url": "https://gitlab.example/i/1", "assignees": [],
+            "labels": ["c10s", "stage::testing"],
+        }))
+        .unwrap();
+        let change = sandogasa_cbs::tracking::StageLabelChange {
+            add: "stage::release",
+            remove: vec!["stage::testing"],
+        };
+        let mut names = HashMap::new();
+        maybe_refresh_labels(project, &issue, false, None, Some(&change), &mut names);
+        rt.block_on(server.verify());
+        // Read once per project, for the run's other issues there.
+        assert!(matches!(names.get(project), Some(Ok(l)) if l.len() == 2));
+
+        // Nothing defines the label: no edit at all.
+        rt.block_on(async {
+            server.reset().await;
+            labels(&["stage::testing"]).mount(&server).await;
+            Mock::given(method("PUT"))
+                .respond_with(ResponseTemplate::new(200))
+                .expect(0)
+                .mount(&server)
+                .await;
+        });
+        let mut names = HashMap::new();
+        maybe_refresh_labels(project, &issue, false, None, Some(&change), &mut names);
+        rt.block_on(server.verify());
     }
 }
