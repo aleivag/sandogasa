@@ -127,8 +127,9 @@ impl Fixture {
             ("CBSPKG_FEDORA_LOOKASIDE_BASE", "http://127.0.0.1:9"),
             ("CBSPKG_GITLAB_BASE", "http://127.0.0.1:9"),
             ("CBSPKG_CBS_HUB", "http://127.0.0.1:9"),
+            ("CBSPKG_JIRA_BASE", "http://127.0.0.1:9"),
         ])
-        .unset(&["GITLAB_TOKEN"]);
+        .unset(&["GITLAB_TOKEN", "JIRA_TOKEN", "JIRA_EMAIL"]);
         // Every CBS tool is a fake that answers only what a test lets
         // it; anything else fails.
         install_fake_bin(&bin, "koji", &[("--help", "")]);

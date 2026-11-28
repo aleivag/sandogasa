@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### cbspkg promote comments on the RHEL issue a released Proposed Update fixes
+
+When `cbspkg promote` released a CentOS Proposed Updates build, the
+RHEL Jira issue it fixes got no comment, so someone following the issue
+there could not see that a fix was available, or how to install it: the
+SIG's GitLab tracking issue, updated at every stage, is not where RHEL
+users look. Promoting to `-release` from a branch named for a RHEL
+issue (`c10s-proposed-RHEL-306261`) now also comments on that issue,
+naming the build, saying how to install it from the SIG's repository,
+and linking the tracking issue. The comment is shown with the rest of
+the plan and confirmed with it, and `--dry-run` shows it. A restricted
+issue (one with a security level) gets none, nor does one whose
+comments already name the build, or a run without a Jira token; it
+posts with the token the sandogasa tools share in the desktop keyring
+and their Atlassian email, which `cpu-sig-tracker config` sets, or
+`JIRA_TOKEN` and `JIRA_EMAIL`.
+Suggested by Davide Cavalca. Refs #156.
+
 ### `make check` checks the agent guidelines' format
 
 The project's agent guidelines (`.claude/CLAUDE.md`, which `AGENTS.md`

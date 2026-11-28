@@ -9,15 +9,22 @@
 //! changes come from sandogasa-cbs (`packages::promote_changes`), where
 //! hs-relmon's `review` can share them. Like every write to CBS, it is
 //! confirmed at a terminal and cannot be scripted past.
+//!
+//! A Proposed Update released on a branch named for a RHEL issue
+//! (`c10s-proposed-RHEL-306261`) is also announced on that issue in
+//! Jira, where RHEL users follow it (#156), through
+//! `sandogasa_cbs::rhel_jira`: the comment is shown with the plan and
+//! confirmed with it, and a restricted issue, or one whose comments
+//! already name the build, is left alone.
 
 use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use sandogasa_cbs::notify::Event;
+use sandogasa_cbs::notify::{Event, Notice};
 use sandogasa_cbs::packages::{furthest_stage, latest, promote_changes, tags_of};
 use sandogasa_cbs::tags::{CbsCli, TagChange, TagHub};
-use sandogasa_cbs::{Collection, PROFILE, Stage};
+use sandogasa_cbs::{Collection, PROFILE, Sig, Stage, rhel_jira};
 use sandogasa_cli::explain::Ui;
 
 use crate::add_pkg::resolve;
@@ -283,6 +290,34 @@ fn run_inner(args: &PromoteArgs) -> Result<(), Box<dyn std::error::Error>> {
         &by,
         true,
     );
+    // And what the RHEL issue the branch is for will be told of a
+    // release, read from Jira so a restricted issue, or one already
+    // told, is known before anything is confirmed.
+    let drafts = jira_drafts(checkout.sig, &checkout.branch, package, &steps, &notices);
+    // Only a release that will comment reads the keyring for it, so a
+    // locked one is not asked to open for nothing.
+    let (jira_email, jira_token) = if drafts.is_empty() {
+        (None, None)
+    } else {
+        crate::config::jira_credentials()
+    };
+    let jira_plans: Vec<rhel_jira::Plan> = drafts
+        .into_iter()
+        .map(|(key, nvr, body)| {
+            ui.step(&format!("Read {key} and its comments, through Jira's API"));
+            let found = sandogasa_cli::block_on(async {
+                let client = sandogasa_jira::JiraClient::for_site(
+                    &crate::config::jira_site(),
+                    jira_email.clone(),
+                    jira_token.clone(),
+                )
+                .await?;
+                rhel_jira::look_up(&client, &key).await
+            })
+            .and_then(|r| r);
+            rhel_jira::plan(&key, &nvr, body, found, jira_token.is_some())
+        })
+        .collect();
 
     if !args.dry_run {
         // The plan the confirmation asks about, on standard error with
@@ -296,6 +331,7 @@ fn run_inner(args: &PromoteArgs) -> Result<(), Box<dyn std::error::Error>> {
                 &found,
                 unchecked.as_deref(),
                 &preview,
+                &jira_plans,
                 &replaced,
                 token.is_some(),
                 color
@@ -319,10 +355,12 @@ fn run_inner(args: &PromoteArgs) -> Result<(), Box<dyn std::error::Error>> {
         cwd: &repo,
     };
     let moved = promote_all(&hub, &steps, args.dry_run, &mut done);
-    // Only once the builds replacing them are in place.
-    if moved.is_ok() {
-        untag_superseded(&hub, &replaced, args.dry_run)?;
-    }
+    // Only once the builds replacing them are in place. A failure here
+    // still lets the issues be told of the builds that moved, below.
+    let untagged = match &moved {
+        Ok(()) => untag_superseded(&hub, &replaced, args.dry_run),
+        Err(_) => Ok(()),
+    };
     if args.dry_run {
         // After the steps, where a real run tells the issue: the comments
         // exactly as they would be posted, as nothing above asks.
@@ -333,6 +371,16 @@ fn run_inner(args: &PromoteArgs) -> Result<(), Box<dyn std::error::Error>> {
                 sandogasa_cbs::notify::describe_styled(
                     notice,
                     token.is_some(),
+                    sandogasa_cli::style::use_color(sandogasa_cli::style::ColorChoice::Auto),
+                )
+            );
+        }
+        for plan in &jira_plans {
+            ui.step("Comment on the RHEL issue, through Jira's API");
+            print!(
+                "{}",
+                crate::plan::jira(
+                    std::slice::from_ref(plan),
                     sandogasa_cli::style::use_color(sandogasa_cli::style::ColorChoice::Auto),
                 )
             );
@@ -349,6 +397,7 @@ fn run_inner(args: &PromoteArgs) -> Result<(), Box<dyn std::error::Error>> {
             &done,
             &sandogasa_cbs::notify::cbs_latest,
         );
+        post_jira(&jira_plans, &done, jira_email, jira_token);
         if moved.is_ok()
             && let Some((what, command, by_hand)) = release_next(args, &steps)
         {
@@ -356,7 +405,7 @@ fn run_inner(args: &PromoteArgs) -> Result<(), Box<dyn std::error::Error>> {
             crate::next::print_next_step(&what, &command, &by_hand);
         }
     }
-    moved
+    moved.and(untagged)
 }
 
 /// What to run, once tested, to release the builds `steps` took to
@@ -874,6 +923,79 @@ fn untag_superseded(
     Ok(())
 }
 
+/// The RHEL issue comments the promotion calls for, as `(key, nvr,
+/// body)`: one per build going to `-release` on a Proposed Updates
+/// branch named for a RHEL issue, linking the tracking issue its
+/// notice is for, when there is one.
+fn jira_drafts(
+    sig: Sig,
+    branch: &str,
+    package: &str,
+    steps: &[(String, Stage, Vec<TagChange>)],
+    notices: &[Notice],
+) -> Vec<(String, String, String)> {
+    let (Sig::ProposedUpdates, Some(key), Some(release)) = (
+        sig,
+        rhel_jira::key_from_branch(branch),
+        sandogasa_cbs::tracking::proposed_release(branch),
+    ) else {
+        return Vec::new();
+    };
+    steps
+        .iter()
+        .filter(|(_, to, _)| *to == Stage::Release)
+        .map(|(nvr, _, _)| {
+            let tracking = notices
+                .iter()
+                .find(|n| n.nvr == *nvr)
+                .map(|n| n.issue_url.as_str());
+            (
+                key.to_string(),
+                nvr.clone(),
+                rhel_jira::comment(nvr, release, package, tracking),
+            )
+        })
+        .collect()
+}
+
+/// Post the planned RHEL issue comments whose build was released
+/// (`done`). A failure is a warning, as for the tracking issue: the
+/// build is released either way.
+fn post_jira(
+    plans: &[rhel_jira::Plan],
+    done: &[(String, Event)],
+    email: Option<String>,
+    token: Option<String>,
+) {
+    let released = |nvr: &str| {
+        done.iter()
+            .any(|(n, e)| n == nvr && *e == Event::Reached(Stage::Release))
+    };
+    for plan in plans {
+        if !matches!(plan, rhel_jira::Plan::Post { .. }) || !released(plan.nvr()) {
+            continue;
+        }
+        let posted = sandogasa_cli::block_on(async {
+            let client = sandogasa_jira::JiraClient::for_site(
+                &crate::config::jira_site(),
+                email.clone(),
+                token.clone(),
+            )
+            .await?;
+            rhel_jira::post(&client, plan).await
+        })
+        .and_then(|r| r);
+        match posted {
+            Ok(()) => eprintln!(
+                "Commented on {}: {}",
+                plan.key(),
+                rhel_jira::browse_url(plan.key())
+            ),
+            Err(e) => eprintln!("warning: could not comment on {}: {e}", plan.key()),
+        }
+    }
+}
+
 /// Make each step's tag changes, recording in `done` each build that
 /// got through all of its own.
 fn promote_all(
@@ -965,6 +1087,103 @@ mod tests {
             vec![TagChange::tag("t-release", "r-1-1.hs.el10")],
         )];
         assert!(release_next(&args, &released).is_none());
+    }
+
+    const PU_BRANCH: &str = "c10s-proposed-RHEL-306261";
+
+    fn notice_for(nvr: &str, url: &str) -> Notice {
+        Notice {
+            nvr: nvr.into(),
+            event: Event::Reached(Stage::Release),
+            path: "p".into(),
+            iid: 1,
+            issue_url: url.into(),
+            note: String::new(),
+            label: None,
+            missing_label: None,
+            unlabel: None,
+            at_least: None,
+            closing: None,
+            older: false,
+            tool: "cbspkg",
+        }
+    }
+
+    #[test]
+    fn a_proposed_update_released_on_a_rhel_branch_drafts_a_jira_comment() {
+        let url = "https://gitlab.com/CentOS/proposed_updates/rpms/rsync/-/work_items/3";
+        let steps = vec![
+            (NVR.to_string(), Stage::Release, vec![]),
+            (
+                "rsync-3.2.7-6~proposed.el10".to_string(),
+                Stage::Testing,
+                vec![],
+            ),
+        ];
+        let notices = [notice_for(NVR, url)];
+        let drafts = jira_drafts(Sig::ProposedUpdates, PU_BRANCH, "rsync", &steps, &notices);
+        assert_eq!(
+            drafts,
+            [(
+                "RHEL-306261".to_string(),
+                NVR.to_string(),
+                rhel_jira::comment(NVR, "c10s", "rsync", Some(url)),
+            )]
+        );
+        // No tracking issue found: the comment goes without its link.
+        let drafts = jira_drafts(Sig::ProposedUpdates, PU_BRANCH, "rsync", &steps, &[]);
+        assert_eq!(drafts[0].2, rhel_jira::comment(NVR, "c10s", "rsync", None));
+        // A branch for a CVE, and Hyperscale's, are for no RHEL issue.
+        for (sig, branch) in [
+            (Sig::ProposedUpdates, "c10s-proposed-CVE-2026-1234"),
+            (Sig::Hyperscale, "c10s-hs"),
+        ] {
+            assert!(jira_drafts(sig, branch, "rsync", &steps, &notices).is_empty());
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn only_the_comments_of_released_builds_are_posted() {
+        let mut server = mockito::Server::new();
+        let posted = server
+            .mock("POST", "/rest/api/2/issue/RHEL-306261/comment")
+            .match_header("authorization", "Bearer pat")
+            .match_body(mockito::Matcher::Json(serde_json::json!({"body": "BODY"})))
+            .with_status(201)
+            .with_body(r#"{"id": "1"}"#)
+            .expect(1)
+            .create();
+        let refused = server
+            .mock("POST", "/rest/api/2/issue/RHEL-9/comment")
+            .with_status(403)
+            .with_body(r#"{"errorMessages": ["no"]}"#)
+            .expect(1)
+            .create();
+        let _env =
+            sandogasa_config::test_support::EnvGuard::new(&[("CBSPKG_JIRA_BASE", &server.url())]);
+        let post = |key: &str, nvr: &str| rhel_jira::Plan::Post {
+            key: key.into(),
+            nvr: nvr.into(),
+            body: "BODY".into(),
+        };
+        let plans = [
+            post("RHEL-306261", NVR),
+            // Its build did not get to -release: nothing posted.
+            post("RHEL-306261", "rsync-3.2.7-6~proposed.el10"),
+            // Refused: a warning, and the rest still go.
+            post("RHEL-9", NVR),
+        ];
+        let done = vec![
+            (NVR.to_string(), Event::Reached(Stage::Release)),
+            (
+                "rsync-3.2.7-6~proposed.el10".to_string(),
+                Event::Reached(Stage::Testing),
+            ),
+        ];
+        post_jira(&plans, &done, None, Some("pat".into()));
+        posted.assert();
+        refused.assert();
     }
 
     #[test]

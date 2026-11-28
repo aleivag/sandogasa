@@ -11,6 +11,7 @@
 use crate::depcheck::BuildCheck;
 use sandogasa_cbs::Stage;
 use sandogasa_cbs::notify::{Notice, describe_styled};
+use sandogasa_cbs::rhel_jira;
 use sandogasa_cbs::tags::TagChange;
 use sandogasa_cli::explain::command_line;
 use sandogasa_cli::style::{BOLD, GREEN, YELLOW, paint};
@@ -39,6 +40,24 @@ fn comments(notices: &[Notice], postable: bool, color: bool) -> String {
     notices
         .iter()
         .map(|n| describe_styled(n, postable, color))
+        .collect()
+}
+
+/// The RHEL Jira comments a release will post, each under a bold line
+/// naming the issue, or in yellow why an issue gets none.
+pub fn jira(plans: &[rhel_jira::Plan], color: bool) -> String {
+    plans
+        .iter()
+        .map(|p| {
+            let text = p.describe(crate::config::JIRA_SET_UP);
+            match p {
+                rhel_jira::Plan::Post { .. } => match text.split_once('\n') {
+                    Some((first, rest)) => format!("{}{rest}", heading(first, color)),
+                    None => heading(&text, color),
+                },
+                _ => format!("{}\n", paint(text.trim_end(), YELLOW, color)),
+            }
+        })
         .collect()
 }
 
@@ -87,13 +106,16 @@ pub fn checks(found: &[BuildCheck], unchecked: Option<&str>, color: bool) -> Str
 
 /// What `cbspkg promote` will do: what the checks of builds going to
 /// `-testing` found, each build's tag changes under a heading naming
-/// where it goes, the comments, then the older builds it offers to
-/// untag, asked separately.
+/// where it goes, the comments (the tracking issue's, then the RHEL
+/// Jira issue's), then the older builds it offers to untag, asked
+/// separately.
+#[allow(clippy::too_many_arguments)]
 pub fn promote(
     steps: &[(String, Stage, Vec<TagChange>)],
     found: &[BuildCheck],
     unchecked: Option<&str>,
     notices: &[Notice],
+    jira_plans: &[rhel_jira::Plan],
     replaced: &[TagChange],
     postable: bool,
     color: bool,
@@ -109,6 +131,7 @@ pub fn promote(
         }
     }
     out.push_str(&comments(notices, postable, color));
+    out.push_str(&jira(jira_plans, color));
     if !replaced.is_empty() {
         out.push_str(&heading(
             "Then, asked separately, the older builds they replace:",
@@ -145,6 +168,36 @@ mod tests {
     use sandogasa_cli::style::RESET;
 
     #[test]
+    fn the_rhel_comment_shows_under_its_issue_and_a_skip_in_yellow() {
+        let nvr = "rsync-3.2.7-5~proposed.el10";
+        let plans = [
+            rhel_jira::Plan::Post {
+                key: "RHEL-1".into(),
+                nvr: nvr.into(),
+                body: "Released.\n".into(),
+            },
+            rhel_jira::plan("RHEL-2", nvr, String::new(), Ok(None), true),
+        ];
+        let steps = [(nvr.to_string(), Stage::Release, vec![])];
+        assert_eq!(
+            promote(&steps, &[], None, &[], &plans, &[], true, false),
+            "Promote rsync-3.2.7-5~proposed.el10 to -release:\n\
+             Comment on RHEL-1 (https://redhat.atlassian.net/browse/RHEL-1):\n    \
+             Released.\n\
+             No comment on RHEL-2: Jira shows no such issue to this account.\n"
+        );
+        let colored = jira(&plans, true);
+        assert!(
+            colored.starts_with(&format!("{BOLD}Comment on RHEL-1 (")),
+            "{colored}"
+        );
+        assert!(
+            colored.contains(&format!("{YELLOW}No comment on RHEL-2")),
+            "{colored}"
+        );
+    }
+
+    #[test]
     fn a_plan_has_bold_headings_and_green_commands() {
         let nvr = "r-1-1.hs.el10";
         let steps = [(
@@ -157,13 +210,13 @@ mod tests {
             "r-0-1.hs.el10",
         )];
         assert_eq!(
-            promote(&steps, &[], None, &[], &replaced, true, false),
+            promote(&steps, &[], None, &[], &[], &replaced, true, false),
             "Promote r-1-1.hs.el10 to -testing:\n  \
              cbs tag-build hyperscale10s-packages-main-testing r-1-1.hs.el10\n\
              Then, asked separately, the older builds they replace:\n  \
              cbs untag-build hyperscale10s-packages-main-testing r-0-1.hs.el10\n"
         );
-        let colored = promote(&steps, &[], None, &[], &[], true, true);
+        let colored = promote(&steps, &[], None, &[], &[], &[], true, true);
         assert!(colored.starts_with(&format!(
             "{BOLD}Promote r-1-1.hs.el10 to -testing:{RESET}\n"
         )));

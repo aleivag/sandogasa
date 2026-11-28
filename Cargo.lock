@@ -137,6 +137,7 @@ dependencies = [
  "sandogasa-depcheck",
  "sandogasa-fedrq",
  "sandogasa-gitlab",
+ "sandogasa-jira",
  "sandogasa-kojihub",
  "sandogasa-rpmvercmp",
  "serde",

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Config file (`~/.config/cbspkg/config.toml`) and the GitLab
-//! instance the SIGs' repos are on.
+//! Config file (`~/.config/cbspkg/config.toml`), the GitLab instance
+//! the SIGs' repos are on, and the Jira login the RHEL comments of
+//! `promote` post with.
 
 use sandogasa_config::secret::{ConfigSecret, SecretRef};
 use serde::{Deserialize, Serialize};
@@ -130,6 +131,42 @@ pub fn gitlab_token() -> Option<String> {
     )
 }
 
+/// The RHEL Jira site: `sandogasa_cbs::rhel_jira::SITE`, or
+/// `CBSPKG_JIRA_BASE` (for testing against a local server).
+pub fn jira_site() -> String {
+    std::env::var("CBSPKG_JIRA_BASE").unwrap_or_else(|_| sandogasa_cbs::rhel_jira::SITE.to_string())
+}
+
+/// What sets up the Jira login cbspkg posts with: the one the sandogasa
+/// tools share, which `cpu-sig-tracker config` asks for.
+pub const JIRA_SET_UP: &str = "cpu-sig-tracker config";
+
+/// The Jira email and token to post with. The email is `JIRA_EMAIL`,
+/// else the one the sandogasa tools share for the site (#259). The token
+/// is `JIRA_TOKEN`, else the keyring's for that email, else, with no
+/// email, the keyring's entry for no account (a self-hosted Jira's
+/// personal access token). cbspkg keeps neither in a file of its own:
+/// a token `cpu-sig-tracker` keeps in its file, without a keyring, is
+/// given through `JIRA_TOKEN`.
+pub fn jira_credentials() -> (Option<String>, Option<String>) {
+    let site = jira_site();
+    let email = std::env::var("JIRA_EMAIL")
+        .ok()
+        .filter(|e| !e.is_empty())
+        .or_else(|| {
+            sandogasa_config::identity::lookup(
+                &sandogasa_config::identity::JIRA_EMAIL,
+                &sandogasa_config::identity::host_of(&site),
+            )
+        });
+    let mut entry = SecretRef::for_url(&site, "sandogasa: Jira API token");
+    if let Some(e) = &email {
+        entry = entry.account(e);
+    }
+    let token = sandogasa_config::secret::resolve(keyring(), Some("JIRA_TOKEN"), &entry, None);
+    (email, token)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,6 +202,61 @@ mod tests {
         // Nothing left once the token goes: the file is removed.
         assert!(config_file().remove("gitlab", "access_token").unwrap());
         assert!(!config_path().exists());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn the_jira_login_is_the_shared_one_or_the_envs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().display().to_string();
+        let _env = EnvGuard::new(&[
+            ("XDG_CONFIG_HOME", &config),
+            ("CBSPKG_JIRA_BASE", "https://jira.example"),
+        ])
+        .unset(&["JIRA_TOKEN", "JIRA_EMAIL"]);
+        assert_eq!(jira_site(), "https://jira.example");
+        assert_eq!(jira_credentials(), (None, None));
+        // The email the sandogasa tools share for the site, with the
+        // keyring's token for that account.
+        std::fs::create_dir_all(tmp.path().join("sandogasa")).unwrap();
+        std::fs::write(
+            tmp.path().join("sandogasa/config.toml"),
+            "[jira.\"jira.example\"]\nemail = \"me@example.com\"\n",
+        )
+        .unwrap();
+        let entry = SecretRef::for_url("https://jira.example", "sandogasa: Jira API token")
+            .account("me@example.com");
+        keyring().store(&entry, "in-keyring").unwrap();
+        assert_eq!(
+            jira_credentials(),
+            (Some("me@example.com".into()), Some("in-keyring".into()))
+        );
+        // Each of the environment's on its own: a token alone keeps the
+        // shared email, and an empty one counts as none.
+        {
+            let _token = EnvGuard::new(&[("JIRA_TOKEN", "in-env")]);
+            assert_eq!(
+                jira_credentials(),
+                (Some("me@example.com".into()), Some("in-env".into()))
+            );
+        }
+        {
+            let _empty = EnvGuard::new(&[("JIRA_TOKEN", "")]);
+            assert_eq!(jira_credentials().1.as_deref(), Some("in-keyring"));
+        }
+        let _both = EnvGuard::new(&[("JIRA_TOKEN", "in-env"), ("JIRA_EMAIL", "ci@example.com")]);
+        assert_eq!(
+            jira_credentials(),
+            (Some("ci@example.com".into()), Some("in-env".into()))
+        );
+        keyring().clear(&entry).unwrap();
+        // No email at all: the keyring's entry for no account.
+        drop(_both);
+        std::fs::remove_file(tmp.path().join("sandogasa/config.toml")).unwrap();
+        let bare = SecretRef::for_url("https://jira.example", "sandogasa: Jira API token");
+        keyring().store(&bare, "pat").unwrap();
+        assert_eq!(jira_credentials(), (None, Some("pat".into())));
+        keyring().clear(&bare).unwrap();
     }
 
     #[test]

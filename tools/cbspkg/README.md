@@ -371,11 +371,25 @@ needs the GitLab token from `cbspkg config` or `GITLAB_TOKEN`, and the
 confirmation says when there is none; a failure posting is a warning,
 as the build has moved by then.
 
+A Proposed Update released from a branch named for a RHEL issue
+(`c10s-proposed-RHEL-306261`) is also announced on that issue in Red
+Hat's Jira, where RHEL users follow it: a comment naming the build,
+saying how to install it from the SIG's repository, and linking the
+tracking issue. The issue is read before the confirmation, and gets no
+comment when it is restricted (it has a security level, as an embargoed
+security issue does), when a comment there already names the build,
+whoever wrote it, or without a Jira token. The token is the one the
+sandogasa tools share in the desktop keyring, which `cpu-sig-tracker
+config` sets, with the Atlassian email they share; `JIRA_TOKEN` and
+`JIRA_EMAIL` override each, and give the token where there is no
+keyring. A failure posting is a warning, as for the tracking issue. A
+branch named for a CVE or an advisory gets no Jira comment.
+
 Each `cbs tag-build` and `cbs untag-build` is shown in the confirmation,
-with the comment the tracking issue will get, which is asked at a
-terminal after the CBS login is checked, and refused without one.
-`--explain` and `--dry-run` show each step's command, and `--dry-run`
-the comment.
+with the comments the tracking issue and the RHEL issue will get, which
+is asked at a terminal after the CBS login is checked, and refused
+without one. `--explain` and `--dry-run` show each step's command, and
+`--dry-run` the comments.
 
 ### `sig-repo`
 

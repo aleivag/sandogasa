@@ -795,7 +795,7 @@ pub const USERS: &[(&str, &[&str])] = &[
         "sandogasa: GitLab token",
         &["cbspkg", "cpu-sig-tracker", "hs-relmon", "sandogasa-report"],
     ),
-    ("sandogasa: Jira API token", &["cpu-sig-tracker"]),
+    ("sandogasa: Jira API token", &["cbspkg", "cpu-sig-tracker"]),
     ("sandogasa: NVD API key", &["ebranch", "fedora-cve-triage"]),
     (
         "sandogasa: Pagure token",

@@ -198,12 +198,19 @@ pub const SERVICES: &[Service] = &[
         create: "https://id.atlassian.com/manage-profile/security/api-tokens",
         hosted: false,
         note: "Entered with your Atlassian email; public issues read without one.",
-        all: &[],
-        uses: &[Use {
-            tool: "cpu-sig-tracker",
-            needs: "read:jira-user, read:jira-work; write:jira-work to file issues",
-            why: "reads RHEL issues, and files them with jira --file",
-        }],
+        all: &["read:jira-user", "read:jira-work", "write:jira-work"],
+        uses: &[
+            Use {
+                tool: "cbspkg",
+                needs: "read:jira-work, write:jira-work",
+                why: "promote comments on the RHEL issue a released Proposed Update fixes",
+            },
+            Use {
+                tool: "cpu-sig-tracker",
+                needs: "read:jira-user, read:jira-work; write:jira-work to file issues",
+                why: "reads RHEL issues, and files them with jira --file",
+            },
+        ],
     },
     Service {
         label: "sandogasa: NVD API key",
@@ -742,19 +749,28 @@ mod tests {
         );
         assert!(help.lines().all(|l| l.chars().count() <= 78), "{help}");
         // One user only: no others to list.
+        let srht = token_help("sandogasa: SourceHut token", "sandogasa-report", "sr.ht");
+        assert!(
+            !srht.is_empty() && !srht.contains("For all of them"),
+            "{srht}"
+        );
+        // Too long for one line: a bullet per group of what it needs.
         let jira = token_help(
             "sandogasa: Jira API token",
             "cpu-sig-tracker",
             "https://redhat.atlassian.net",
         );
-        assert!(!jira.contains("For all of them"), "{jira}");
-        // Too long for one line: a bullet per group of what it needs.
         assert!(
             jira.ends_with(
                 "  What to grant:\n\
                  \x20 - cpu-sig-tracker (this tool):\n\
                  \x20   - read:jira-user, read:jira-work\n\
-                 \x20   - write:jira-work to file issues\n"
+                 \x20   - write:jira-work to file issues\n\
+                 \x20 - cbspkg: read:jira-work, write:jira-work\n\
+                 \x20 For all of them:\n\
+                 \x20   read:jira-user\n\
+                 \x20   read:jira-work\n\
+                 \x20   write:jira-work\n"
             ),
             "{jira}"
         );
