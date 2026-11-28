@@ -13,9 +13,10 @@
 //! A Proposed Update released on a branch named for a RHEL issue
 //! (`c10s-proposed-RHEL-306261`) is also announced on that issue in
 //! Jira, where RHEL users follow it (#156), through
-//! `sandogasa_cbs::rhel_jira`: the comment is shown with the plan and
-//! confirmed with it, and a restricted issue, or one whose comments
-//! already name the build, is left alone.
+//! `sandogasa_cbs::rhel_jira`: the comment is shown with the plan, and
+//! once the promotion is confirmed, asked about on its own, Enter
+//! posting it unless the issue is resolved. A restricted issue, or one
+//! whose comments already name the build, is left alone.
 
 use std::io::IsTerminal;
 use std::path::PathBuf;
@@ -301,7 +302,7 @@ fn run_inner(args: &PromoteArgs) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         crate::config::jira_credentials()
     };
-    let jira_plans: Vec<rhel_jira::Plan> = drafts
+    let mut jira_plans: Vec<rhel_jira::Plan> = drafts
         .into_iter()
         .map(|(key, nvr, body)| {
             ui.step(&format!("Read {key} and its comments, through Jira's API"));
@@ -345,6 +346,12 @@ fn run_inner(args: &PromoteArgs) -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("Nothing changed.");
             return Ok(());
         }
+        // Each RHEL issue comment on its own, before anything moves:
+        // the build may be released for a resolved issue, which should
+        // not be told by default.
+        jira_plans = wanted(jira_plans, |q, default| {
+            sandogasa_cli::confirm(q, default).unwrap_or(false)
+        });
     }
     // What got where, so a failure partway still tells the issue of the
     // builds that moved: a rerun would find them promoted, with nothing
@@ -958,6 +965,23 @@ fn jira_drafts(
         .collect()
 }
 
+/// The planned RHEL issue comments `ask(question, default)` says to
+/// post, the plan's suggestion being what Enter answers: yes for an
+/// open issue, no for a resolved one. Skips are dropped unasked, as
+/// they post nothing.
+fn wanted(
+    plans: Vec<rhel_jira::Plan>,
+    mut ask: impl FnMut(&str, bool) -> bool,
+) -> Vec<rhel_jira::Plan> {
+    plans
+        .into_iter()
+        .filter(|plan| {
+            matches!(plan, rhel_jira::Plan::Post { .. })
+                && ask(&format!("Comment on {}?", plan.key()), plan.suggested())
+        })
+        .collect()
+}
+
 /// Post the planned RHEL issue comments whose build was released
 /// (`done`). A failure is a warning, as for the tracking issue: the
 /// build is released either way.
@@ -1166,6 +1190,7 @@ mod tests {
             key: key.into(),
             nvr: nvr.into(),
             body: "BODY".into(),
+            closed: None,
         };
         let plans = [
             post("RHEL-306261", NVR),
@@ -1184,6 +1209,39 @@ mod tests {
         post_jira(&plans, &done, None, Some("pat".into()));
         posted.assert();
         refused.assert();
+    }
+
+    #[test]
+    fn each_rhel_comment_is_asked_about_with_enter_declining_a_resolved_issue() {
+        let post = |key: &str, closed: Option<&str>| rhel_jira::Plan::Post {
+            key: key.into(),
+            nvr: NVR.into(),
+            body: "BODY".into(),
+            closed: closed.map(String::from),
+        };
+        let plans = vec![
+            post("RHEL-1", None),
+            post("RHEL-2", Some("Closed (Won't Do)")),
+            rhel_jira::plan("RHEL-3", NVR, String::new(), Ok(None), true),
+        ];
+        let mut asked = Vec::new();
+        // Enter at each question: the suggestion.
+        let kept = wanted(plans.clone(), |q, default| {
+            asked.push((q.to_string(), default));
+            default
+        });
+        assert_eq!(
+            asked,
+            [
+                ("Comment on RHEL-1?".to_string(), true),
+                ("Comment on RHEL-2?".to_string(), false),
+            ]
+        );
+        assert_eq!(kept, [post("RHEL-1", None)]);
+        // Answering yes to all still comments on the resolved issue.
+        let all = wanted(plans, |_, _| true);
+        let keys: Vec<&str> = all.iter().map(|p| p.key()).collect();
+        assert_eq!(keys, ["RHEL-1", "RHEL-2"]);
     }
 
     #[test]

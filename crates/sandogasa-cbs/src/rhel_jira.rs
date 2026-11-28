@@ -12,7 +12,10 @@
 //! alone, since its watchers may be the only people meant to know of
 //! the fix yet; and a build an earlier comment already names, whoever
 //! posted it, is not announced again, as Jira comments cannot carry a
-//! hidden marker the way GitLab's do. Reading and posting go through
+//! hidden marker the way GitLab's do. A resolved issue may still get
+//! the comment, but not by default: the build can be released after
+//! the issue was rejected, or fixed by a newer CentOS Stream compose,
+//! when the comment would only mislead. Reading and posting go through
 //! [`sandogasa_jira`]; the caller logs in and blocks on the futures.
 
 use sandogasa_jira::{Comment, Issue, JiraClient};
@@ -21,11 +24,14 @@ use sandogasa_jira::{Comment, Issue, JiraClient};
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Plan {
-    /// Post `body` on the issue.
+    /// Post `body` on the issue. `closed` is its status and
+    /// resolution (`Closed (Won't Do)`) when it is resolved, so the
+    /// comment is not [`suggested`](Plan::suggested).
     Post {
         key: String,
         nvr: String,
         body: String,
+        closed: Option<String>,
     },
     /// Leave the issue alone, for `reason`.
     Skip {
@@ -67,13 +73,23 @@ impl Plan {
         }
     }
 
+    /// Whether to post by default: a planned comment on an issue not
+    /// resolved yet. A caller asking whether to post takes this as the
+    /// answer Enter gives.
+    pub fn suggested(&self) -> bool {
+        matches!(self, Plan::Post { closed: None, .. })
+    }
+
     /// For a person: the comment as it will be posted, indented under a
-    /// line naming the issue, or why there is none. `set_up` is the
+    /// line naming the issue and, when resolved, its state, or why
+    /// there is none. `set_up` is the
     /// command that sets up a Jira token (`cpu-sig-tracker config`),
     /// for the hint on a missing one.
     pub fn describe(&self, set_up: &str) -> String {
         match self {
-            Plan::Post { key, body, .. } => {
+            Plan::Post {
+                key, body, closed, ..
+            } => {
                 let indented: Vec<String> = body
                     .lines()
                     .map(|l| {
@@ -84,8 +100,12 @@ impl Plan {
                         }
                     })
                     .collect();
+                let state = match closed {
+                    Some(state) => format!(", though it is {state}"),
+                    None => String::new(),
+                };
                 format!(
-                    "Comment on {key} ({}):\n{}\n",
+                    "Comment on {key} ({}){state}:\n{}\n",
                     browse_url(key),
                     indented.join("\n")
                 )
@@ -169,7 +189,8 @@ pub fn mentions(body: &str, nvr: &str) -> bool {
 /// found (`Ok(None)` when Jira showed no such issue) and whether there
 /// is a token to post with. A restricted issue is left alone first,
 /// whatever else holds; an issue hidden from a run with no token is
-/// put down to the missing token, which is what to fix.
+/// put down to the missing token, which is what to fix. A resolved
+/// issue is planned with its state, for the caller to ask about.
 pub fn plan(
     key: &str,
     nvr: &str,
@@ -197,10 +218,14 @@ pub fn plan(
     if !can_post {
         return skip(Skip::NoToken);
     }
+    let closed = issue
+        .resolution()
+        .map(|r| format!("{} ({r})", issue.status()));
     Plan::Post {
         key: key.to_string(),
         nvr: nvr.to_string(),
         body,
+        closed,
     }
 }
 
@@ -240,6 +265,18 @@ mod tests {
                 "summary": "s",
                 "status": {"name": "New"},
                 "security": security.map(|name| serde_json::json!({"name": name})),
+            }
+        }))
+        .unwrap()
+    }
+
+    fn resolved(status: &str, resolution: &str) -> Issue {
+        serde_json::from_value(serde_json::json!({
+            "key": "RHEL-306261",
+            "fields": {
+                "summary": "s",
+                "status": {"name": status},
+                "resolution": {"name": resolution},
             }
         }))
         .unwrap()
@@ -305,10 +342,30 @@ mod tests {
             Plan::Post {
                 key: "RHEL-306261".into(),
                 nvr: NVR.into(),
-                body: "BODY".into()
+                body: "BODY".into(),
+                closed: None,
             }
         );
         assert_eq!((p.key(), p.nvr()), ("RHEL-306261", NVR));
+        assert!(p.suggested());
+    }
+
+    #[test]
+    fn a_resolved_issue_is_planned_with_its_state_but_not_suggested() {
+        let p = decide(Ok(Some((resolved("Closed", "Won't Do"), vec![]))), true);
+        assert!(
+            matches!(&p, Plan::Post { closed: Some(s), .. } if s == "Closed (Won't Do)"),
+            "{p:?}"
+        );
+        assert!(!p.suggested());
+        assert!(
+            p.describe("x")
+                .starts_with("Comment on RHEL-306261 (https://redhat.atlassian.net/browse/RHEL-306261), though it is Closed (Won't Do):\n"),
+            "{}",
+            p.describe("x")
+        );
+        // Nor is a skip.
+        assert!(!decide(Ok(None), true).suggested());
     }
 
     #[test]
@@ -368,6 +425,7 @@ mod tests {
             key: "RHEL-1".into(),
             nvr: NVR.into(),
             body: "Line one.\n\nLine two.\n".into(),
+            closed: None,
         };
         assert_eq!(
             post.describe("cbspkg"),

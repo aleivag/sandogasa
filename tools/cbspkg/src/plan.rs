@@ -175,6 +175,7 @@ mod tests {
                 key: "RHEL-1".into(),
                 nvr: nvr.into(),
                 body: "Released.\n".into(),
+                closed: None,
             },
             rhel_jira::plan("RHEL-2", nvr, String::new(), Ok(None), true),
         ];

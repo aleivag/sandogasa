@@ -375,8 +375,12 @@ A Proposed Update released from a branch named for a RHEL issue
 (`c10s-proposed-RHEL-306261`) is also announced on that issue in Red
 Hat's Jira, where RHEL users follow it: a comment naming the build,
 saying how to install it from the SIG's repository, and linking the
-tracking issue. The issue is read before the confirmation, and gets no
-comment when it is restricted (it has a security level, as an embargoed
+tracking issue. The issue is read before the confirmation, and once
+the promotion is confirmed, the comment is asked about on its own:
+Enter posts it to an open issue, and declines it for a resolved one
+(rejected, or fixed by a newer CentOS Stream compose), whose state the
+plan shows. The issue gets no comment, and no question, when it is
+restricted (it has a security level, as an embargoed
 security issue does), when a comment there already names the build,
 whoever wrote it, or without a Jira token. The token is the one the
 sandogasa tools share in the desktop keyring, which `cpu-sig-tracker

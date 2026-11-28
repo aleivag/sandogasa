@@ -12,7 +12,11 @@ users look. Promoting to `-release` from a branch named for a RHEL
 issue (`c10s-proposed-RHEL-306261`) now also comments on that issue,
 naming the build, saying how to install it from the SIG's repository,
 and linking the tracking issue. The comment is shown with the rest of
-the plan and confirmed with it, and `--dry-run` shows it. A restricted
+the plan, and `--dry-run` shows it. Once the promotion is confirmed,
+it is asked about on its own: Enter posts it to an open issue, and
+declines it for a resolved one, since a build can be released after
+its issue was rejected, or fixed by a newer CentOS Stream compose,
+when the comment would only mislead. A restricted
 issue (one with a security level) gets none, nor does one whose
 comments already name the build, or a run without a Jira token; it
 posts with the token the sandogasa tools share in the desktop keyring
@@ -521,7 +525,9 @@ the key from a Proposed Updates branch (`key_from_branch`), the
 comment announcing a released build (`comment`), and whether to post
 it (`plan` over what `look_up` read, then `post`), skipping a
 restricted issue, one whose comments already name the build, and a run
-without a Jira token. Refs #156.
+without a Jira token. A resolved issue is planned with its state, and
+`Plan::suggested` is false for it, so a caller asking whether to post
+makes no the default. Refs #156.
 
 ### sandogasa-jira: an issue's security level and its comments
 
