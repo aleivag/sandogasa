@@ -51,13 +51,22 @@ pub struct JiraConfig {
 /// sandogasa tools for this Jira site (#259). None for a token the
 /// keyring keeps without an account: a self-hosted Jira's personal
 /// access token, sent alone as a bearer.
+///
+/// The keyring finds an entry by the attributes asked for, so a lookup
+/// without an account also finds the shared email's own entry: that one
+/// is looked for first, and only an entry it does not account for
+/// counts as a token kept without one.
 pub fn jira_email(jira: Option<&JiraConfig>) -> Option<String> {
     jira.and_then(|j| j.email.clone()).or_else(|| {
+        let shared = sandogasa_config::identity::lookup(
+            &sandogasa_config::identity::JIRA_EMAIL,
+            &jira_host(),
+        )?;
         let keyring = crate::secrets::keyring();
-        if let Ok(Some(_)) = keyring.lookup(&crate::secrets::jira(None)) {
-            return None;
-        }
-        sandogasa_config::identity::lookup(&sandogasa_config::identity::JIRA_EMAIL, &jira_host())
+        let kept = |email: Option<&str>| {
+            matches!(keyring.lookup(&crate::secrets::jira(email)), Ok(Some(_)))
+        };
+        (kept(Some(&shared)) || !kept(None)).then_some(shared)
     })
 }
 

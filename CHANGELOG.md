@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### cpu-sig-tracker used no Jira token when one was kept for the shared email
+
+`cpu-sig-tracker` read Jira anonymously, and `ping` reported "no Jira
+token", although `cpu-sig-tracker config` had kept a token in the
+keyring for the Atlassian email the sandogasa tools share. Before using
+that email, it looked for a token kept without an account (a
+self-hosted Jira's, sent alone as a bearer), and the keyring, which
+finds an entry by the attributes asked for, answered with the email's
+own entry; the email was dropped, and the token with it. The email's
+own entry is now looked for first. `sandogasa_config::secret::MemoryStore`,
+the keyring tests use, now matches an entry the way `secret-tool` does,
+by the attributes asked for, for a lookup and a clear alike, so a test
+meets the same answers the keyring gives.
+
 ### cpu-sig-tracker ping announces a released Proposed Update on its RHEL issues
 
 `cpu-sig-tracker ping` announced a released build on the merge request

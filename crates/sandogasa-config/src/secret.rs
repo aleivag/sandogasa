@@ -309,11 +309,13 @@ impl SecretStore for NoKeyring {
 }
 
 impl SecretStore for MemoryStore {
+    /// As `secret-tool lookup` does: any entry carrying every attribute
+    /// asked for, so an entry without an account also finds one with.
     fn lookup(&self, secret: &SecretRef) -> Result<Option<String>, SecretError> {
         let entries = self.entries.lock().expect("store lock");
         Ok(entries
             .iter()
-            .find(|(r, _)| r.attributes() == secret.attributes())
+            .find(|(r, _)| matches(r, secret))
             .map(|(_, v)| v.clone()))
     }
 
@@ -324,11 +326,20 @@ impl SecretStore for MemoryStore {
         Ok(())
     }
 
+    /// As `secret-tool clear` does: every entry [`lookup`](Self::lookup)
+    /// would find.
     fn clear(&self, secret: &SecretRef) -> Result<(), SecretError> {
         let mut entries = self.entries.lock().expect("store lock");
-        entries.retain(|(r, _)| r.attributes() != secret.attributes());
+        entries.retain(|(r, _)| !matches(r, secret));
         Ok(())
     }
+}
+
+/// Whether the kept entry `kept` carries every attribute of `asked`,
+/// which is how libsecret matches a lookup or a clear.
+fn matches(kept: &SecretRef, asked: &SecretRef) -> bool {
+    let attrs = kept.attributes();
+    asked.attributes().iter().all(|a| attrs.contains(a))
 }
 
 /// What `secret-tool lookup` exiting so means: the secret on success, no
