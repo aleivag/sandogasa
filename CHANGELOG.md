@@ -504,7 +504,11 @@ restricting an issue (`IssueFields` gains `security`), and
 `JiraClient::comments` and `JiraClient::add_comment` read every
 comment and post one (`Comment`, `CommentAuthor`), for `cbspkg` and
 `cpu-sig-tracker` to say on a RHEL issue that a fix is released
-(#156). Nothing is removed or changed in signature. Refs #156.
+(#156). `JiraClient::for_site(site, email, token)` logs in the way the
+credentials call for (an Atlassian Cloud token through the API gateway,
+a self-hosted token as a bearer, or anonymously), which
+`cpu-sig-tracker` did by hand. Nothing is removed or changed in
+signature. Refs #156.
 
 ### sandogasa-cli: block on an async client from synchronous code
 

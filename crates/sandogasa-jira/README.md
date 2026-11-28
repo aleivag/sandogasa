@@ -17,6 +17,10 @@ token needs `read:jira-user` for `myself()`, `read:jira-work` for
 issues, comments and searches, and `write:jira-work` to file one or
 comment. A self-hosted
 Jira takes a personal access token as a bearer (`with_api_key`).
+`JiraClient::for_site(site, email, token)` picks among the three: an
+email and a token log in through the gateway (its tenant id read once
+per site per process), a token alone as a bearer on the site, and no
+token anonymously.
 `myself()` names the account behind the credentials
 and, by its 401, tells a rejected token from an unreachable server.
 Point the client at the site's own host, never a redirecting alias: an

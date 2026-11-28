@@ -71,6 +71,34 @@ impl JiraClient {
         Ok(self)
     }
 
+    /// A client for the Jira at `site`, logged in the way the
+    /// credentials call for:
+    ///
+    /// - a token with the account's email is an Atlassian Cloud API
+    ///   token: basic auth, through the API gateway for the site (the
+    ///   only place a scoped token works), whose tenant id [`cloud_id`]
+    ///   reads, once per site per process;
+    /// - a token alone is a self-hosted Jira's personal access token: a
+    ///   bearer, against the site;
+    /// - no token is anonymous, against the site, which reads public
+    ///   issues.
+    ///
+    /// Errors if the tenant id cannot be read, or a token would go to a
+    /// plaintext URL.
+    pub async fn for_site(
+        site: &str,
+        email: Option<String>,
+        token: Option<String>,
+    ) -> Result<Self, String> {
+        match (email, token) {
+            (Some(email), Some(token)) => {
+                Self::new(&gateway_for(site).await?).with_api_token(email, token)
+            }
+            (None, Some(token)) => Self::new(site).with_api_key(token),
+            (_, None) => Ok(Self::new(site)),
+        }
+    }
+
     fn url(&self, path: &str) -> String {
         format!(
             "{}/rest/api/2/{}",
@@ -393,6 +421,31 @@ pub fn gateway_url(cloud_id: &str) -> String {
     format!("https://api.atlassian.com/ex/jira/{cloud_id}")
 }
 
+/// The gateway base URL for `site`, from its tenant id, remembered for
+/// the process so a run over many issues asks once per site.
+async fn gateway_for(site: &str) -> Result<String, String> {
+    static GATEWAYS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+    let site = site.trim_end_matches('/');
+    let known = |gateways: &Vec<(String, String)>| {
+        gateways
+            .iter()
+            .find(|(s, _)| s == site)
+            .map(|(_, g)| g.clone())
+    };
+    if let Some(gateway) = known(&GATEWAYS.lock().unwrap_or_else(|e| e.into_inner())) {
+        return Ok(gateway);
+    }
+    let gateway = cloud_id(site)
+        .await
+        .map(|id| gateway_url(&id))
+        .map_err(|e| format!("cannot read {site}'s tenant id: {e}"))?;
+    GATEWAYS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((site.to_string(), gateway.clone()));
+    Ok(gateway)
+}
+
 /// Build the crate's HTTP client with the shared sandogasa defaults
 /// (user agent, request timeout, crypto provider). Panics only where
 /// `Client::new()` would too (TLS backend init).
@@ -500,6 +553,58 @@ mod tests {
             err,
             "Jira refused the comment on RHEL-1 (403 Forbidden): \
              You do not have permission to comment on this issue."
+        );
+    }
+
+    #[tokio::test]
+    async fn for_site_logs_in_as_the_credentials_call_for() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/_edge/tenant_info"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"cloudId": "abc-123"})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let site = server.uri();
+        let cloud =
+            |email: &str| JiraClient::for_site(&site, Some(email.into()), Some("tok".into()));
+        // An email and a token: the gateway, its tenant id read once.
+        let first = cloud("me@example.com").await.unwrap();
+        assert_eq!(first.base_url, "https://api.atlassian.com/ex/jira/abc-123");
+        assert!(matches!(first.auth, Some(Auth::Basic { .. })));
+        let again = cloud("other@example.com").await.unwrap();
+        assert_eq!(again.base_url, first.base_url);
+        // A token alone: a bearer on the site.
+        let bearer = JiraClient::for_site(&site, None, Some("pat".into()))
+            .await
+            .unwrap();
+        assert_eq!(bearer.base_url, site);
+        assert!(matches!(bearer.auth, Some(Auth::Bearer(_))));
+        // No token: anonymous on the site, the email unused.
+        let anonymous = JiraClient::for_site(&site, Some("me@example.com".into()), None)
+            .await
+            .unwrap();
+        assert_eq!(anonymous.base_url, site);
+        assert!(anonymous.auth.is_none());
+    }
+
+    #[tokio::test]
+    async fn for_site_says_when_the_tenant_cannot_be_read() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/_edge/tenant_info"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        let err = JiraClient::for_site(&server.uri(), Some("a@b".into()), Some("t".into()))
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            err.starts_with(&format!("cannot read {}'s tenant id", server.uri())),
+            "{err}"
         );
     }
 
