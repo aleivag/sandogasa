@@ -8,7 +8,7 @@ design decisions behind the code. User docs are in `README.md`; the
 
 ## External-tool quirks
 
-dbranch shells out to a lot of Debian/Ubuntu tooling. Several tools do
+`dbranch` shells out to a lot of Debian/Ubuntu tooling. Several tools do
 **not** behave as you'd assume — verify before trusting.
 
 ### Availability probes (`git::ensure_tools` → `sandogasa_cli::require_tools`)
@@ -101,7 +101,7 @@ timestamp in the same session.
 - **`gbp import-orig` prompts for the upstream version** when it can't
   be sure of it (e.g. a `0~`-mangled date version like `0~20260612`,
   where the upstream tag is the bare date) — `What is the upstream
-  version? [<guess>]`. dbranch runs gbp with a **null stdin** (via
+  version? [<guess>]`. `dbranch` runs gbp with a **null stdin** (via
   `Command::output()`), so that prompt hits `EOFError` and aborts the
   whole import. The fix is **`--no-interactive`**: gbp then uses its own
   guessed version (from the uscan tarball name, which is correct) without
@@ -136,7 +136,7 @@ timestamp in the same session.
   hides exactly the build products a clean removes. Anything else
   keeps the old commands (the clean, `dh clean`). A failed source
   build then says why the clean ran, and a failed `dh clean` says how
-  to clean by hand. dbranch does not run `git clean` itself: deleting
+  to clean by hand. `dbranch` does not run `git clean` itself: deleting
   untracked files is the user's call.
 - The codename is taken from the **branch name** (`codename_from_branch`),
   not gbp.conf's `debian-branch` — an unadjusted branch may still point
@@ -144,7 +144,7 @@ timestamp in the same session.
 
 ### gbp reads `upstream-branch` even when dbranch never does
 
-The stages dbranch runs itself get by on `debian-branch` and
+The stages `dbranch` runs itself get by on `debian-branch` and
 `upstream-tag`, so a `debian/gbp.conf` missing `upstream-branch` looks
 fine right up until someone runs `gbp push` by hand and gets
 `revision 'refs/heads/upstream' not found`. gbp's default for that key
@@ -157,7 +157,7 @@ predates it, reading the name from `refs/remotes/upstream/HEAD` rather
 than assuming `main` or `master`. Both are deliberately narrow: an
 existing value is the packager's, a local `upstream` branch makes
 gbp's default correct, and a remote with no recorded HEAD is a
-question dbranch cannot answer.
+question `dbranch` cannot answer.
 
 Watch out for the related trap in `git::local_branches`: git's
 `%(refname:short)` is the shortest *unambiguous* name, so with a
@@ -172,7 +172,7 @@ keys — so it re-prompts every run — and it **ignores** ssh_config's
 `StrictHostKeyChecking` (so `accept-new` won't help). Fix: seed the key
 once with `ssh-keyscan <host> >> ~/.ssh/known_hosts`. Under `--quiet`
 the captured dput has no stdin, so an un-seeded host fails the stage
-(rather than hanging). dbranch does not auto-accept host keys.
+(rather than hanging). `dbranch` does not auto-accept host keys.
 
 ### dput to unstable needs a Debian host
 
@@ -285,7 +285,7 @@ revision uploaded to unstable with no `.orig.tar` line in its
 from the pool as the `-si` arm assumes; and a `resolute` PPA rebuild
 built `-sa` was accepted by Launchpad, exercising the `-sa` arm and the
 source/`ensure_source`/upload flow end to end. What that establishes is
-that what dbranch sends is accepted — not that `-si` would be refused
+that what `dbranch` sends is accepted — not that `-si` would be refused
 by a PPA, which is the claim the `-sa` arm rests on and which nothing
 here tests.
 
@@ -373,7 +373,7 @@ Landmines and decisions:
   half-created repository: **`create-repository` is a workflow, so it
   is asynchronous** — the workspace appears when the work request has
   run — and `archive suite create` issued right after it failed with
-  "Workspace not found". dbranch now polls the workspace page (5 s, up
+  "Workspace not found". `dbranch` now polls the workspace page (5 s, up
   to 3 min) after starting the workflow and before creating the suite,
   and a workspace that exists without its suite gets just the suite
   step. Creation follows the [wiki's
@@ -451,7 +451,7 @@ suite for an old Ubuntu LTS (better signal), and that is left untouched.
   `recipes/debian.yml@salsa-ci-team/pipeline` with no file at all was
   considered and dropped: the Salsa CI team recommends against it (CI
   would run on every branch — `upstream`, `pristine-tar` — and nobody
-  can see from the repo why), and dbranch's PPA branches need their own
+  can see from the repo why), and `dbranch`'s PPA branches need their own
   file anyway.
 - **CI needs the tag (or pristine-tar) on the packaging remote.**
   antifennel's first pipeline failed in `build source`: salsa-ci runs
@@ -529,7 +529,7 @@ import. Measured on a fixture: export, re-import, and the message
 comes back without it. The patch file and the commit then disagree,
 and nothing in the symptom points at `git am`.
 
-So the template dbranch offers (`plan::dep3_commit_template`) carries
+So the template `dbranch` offers (`plan::dep3_commit_template`) carries
 the field lines and not the trailer. It also leaves out `Description:`
 and `Author:`, which is a different reason -- not harm, just
 duplication, since `gbp pq export` writes `Subject:` and `From:` and
@@ -581,7 +581,7 @@ recommended.
   required for the source stage in this mode (`ensure_tools`). When the
   orig for that upstream version is already there (a `-2`), the step
   prints a plain "already there; skipped" note and **no command**: gbp
-  would only rediscover the file, and a green `$ …` line is dbranch's
+  would only rediscover the file, and a green `$ …` line is `dbranch`'s
   promise that this is what the user would type by hand — a no-op must
   not wear one (`orig_tarball` does the presence check by name, so a
   different upstream version's tarball does not count).
@@ -604,7 +604,7 @@ recommended.
   dpkg-source (3.0 quilt) drops the orig tarball's `debian/` at unpack,
   so a build works, but the tree being edited and the tarball shipped
   disagree and the tag's packaging can never be diverged from cleanly.
-  The advice to such an upstream is a branch; dbranch says so and
+  The advice to such an upstream is a branch; `dbranch` says so and
   carries on.
 - **`--salsa` creates the project through the API, not `glab repo
   create`.** Run inside the clone, `glab repo create` would resolve the
@@ -614,7 +614,7 @@ recommended.
   namespaces?search=<ns>` (a substring search — match `full_path`
   exactly) for the id, then `POST projects` with `namespace_id`,
   `visibility=public` and `ci_config_path=debian/salsa-ci.yml` preset,
-  so the first push carrying that file already runs a pipeline. dbranch
+  so the first push carrying that file already runs a pipeline. `dbranch`
   adds `origin` itself from the reply's `ssh_url_to_repo` (the user's
   other salsa remotes are ssh). It does **not** push: a fresh branch is
   a lone gbp.conf, an adopted upstream packaging deserves a review
@@ -625,7 +625,7 @@ recommended.
   makes the first pushed one the default.
 - **`--mr` writes what the user's `.mrconfig` already looks like.**
   Sections are relative to the mrconfig's directory (`~/.mrconfig` →
-  `src/debian/pkgs/<name>`), so dbranch passes `-c` explicitly and
+  `src/debian/pkgs/<name>`), so `dbranch` passes `-c` explicitly and
   computes the relative path itself (`mr_section`; absolute when the
   clone is outside that tree). The commands follow the existing
   packaging entries: `gbp clone --all <salsa ssh url> <name> && cd
@@ -636,14 +636,14 @@ recommended.
   these only from trusted files; `~/.mrconfig` is trusted by default, a
   `--mrconfig` elsewhere must be listed in `~/.mrtrust`.
 - `clone` commits only `debian/gbp.conf` when starting fresh; the rest
-  of `debian/` is the packager's and dbranch prints the
+  of `debian/` is the packager's and `dbranch` prints the
   `dh_make -p <name>_<version> --createorig` to run rather than running
   it — its class, license and copyright answers are theirs, and dh_make
   is interactive. `--createorig` breaks the chicken-and-egg between
   dh_make (wants an orig) and `gbp export-orig` (wants a changelog): the
   provisional orig it makes is replaced by the first tag-derived one. A
   `debian/watch` with `mode=git` is worth adding so the tracker sees new
-  tags, but nothing in dbranch reads it.
+  tags, but nothing in `dbranch` reads it.
 
 ### Which remote a branch belongs to (`resolve_remote`)
 
@@ -703,7 +703,7 @@ the fork's project.
     all three suffix shapes. The proposed-update suffix uses `~` (not the
     `+deb<N>u<M>` that `gbp dch --stable` emits) so it sorts *older*
     than the plain build — the stable package must never shadow
-    testing/unstable on upgrade. dbranch normalizes gbp's `+` to `~`.
+    testing/unstable on upgrade. `dbranch` normalizes gbp's `+` to `~`.
   - *changelog command* — `gbp dch --bpo -D <distribution>` (PPA and
     backports) vs `gbp dch --stable` (proposed-update). gbp's output is
     provisional either way:
@@ -725,7 +725,7 @@ the fork's project.
   run; `--dry-run` is exempt so the flow can still be shown as a tutorial
   anywhere. This supersedes the upload-only host gate *for those
   targets* — the whole flow needs Debian, not just the upload.
-  Note dbranch shows and runs `gbp dch --stable` honestly rather than
+  Note `dbranch` shows and runs `gbp dch --stable` honestly rather than
   faking a portable command, per the transparency contract. The upload
   stage goes to `dput`'s default target (the Debian archive) for a
   proposed-update — the "upload needs a target" precondition is enforced
@@ -775,7 +775,7 @@ the fork's project.
 
 `autopkgtest` writes a test that runs each installed program, and the
 verb it uses is established by running the program rather than
-assumed. This is the rule for any packaging dbranch generates: a
+assumed. This is the rule for any packaging `dbranch` generates: a
 generated file that is wrong fails for a reason the packager did not
 cause and cannot easily read, which is worse than generating nothing.
 
@@ -910,7 +910,7 @@ Two rules this puts on new checks:
   qualifier matters as much as the rule: two notes were removed for
   failing it. `source-version-unknown` was *inapplicable* rather than
   skipped, since a packaging tree records its upstream version
-  nowhere, so it fired on nearly every Debian package dbranch exists
+  nowhere, so it fired on nearly every Debian package `dbranch` exists
   for. `packages-not-checked` reported a *mode*: checking before a
   build is the point of the source-only checks, and telling someone
   to pass `--deb` when they deliberately ran pre-build is nagging
@@ -1023,7 +1023,7 @@ Every check's slug has an entry in `src/cite.rs` naming the documents
 its rule comes from, and `dbranch check` prints them under each
 finding. The Debian documents lag behind practice: the Developer's
 Reference still recommends deborphan (6.9.7), which was removed from
-Debian in April 2024 (#1065312). When dbranch and a document disagree,
+Debian in April 2024 (#1065312). When `dbranch` and a document disagree,
 the citation is what shows which one moved, and the disagreement then
 belongs in a bug against the document or a patch to it, not in silent
 drift.
@@ -1038,7 +1038,7 @@ Rules for new checks:
   Reference section by number, title and label; a man page narrowed
   with `under` to the option or heading that applies.
 - **A check no document backs says so.** `Source::Practice` with a
-  one-line reason. Those entries are the list of rules dbranch holds
+  one-line reason. Those entries are the list of rules `dbranch` holds
   on its own, and so the first candidates for a documentation patch.
 - **A known disagreement goes in `diverges`**, with the bug or patch
   that should settle it, and is printed with the citation.

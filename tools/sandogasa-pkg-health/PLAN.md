@@ -178,7 +178,7 @@ All MVP goals are met as of the current state.
 
 ## Open questions
 
-1. Should we reuse the JSON Schema pattern from sandogasa-inventory
+1. Should we reuse the JSON Schema pattern from `sandogasa-inventory`
    for the report format? Would help external consumers validate.
 2. Do we want a config file for per-inventory check selections /
    thresholds, or is CLI-only fine for MVP?

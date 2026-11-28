@@ -25,7 +25,7 @@ done; in-progress items get an `(in progress)` marker.
 ### Subcommands
 - [x] `config` — interactive GitLab/JIRA token setup
 - [x] `dump-inventory --release c10s,c9s -o inv.toml` — list
-      Koji-tagged packages, emit sandogasa-inventory TOML
+      Koji-tagged packages, emit `sandogasa-inventory` TOML
 - [x] `file-issue <mr-url>` — standardized issue body, auto-extract
       JIRA from MR, apply release/type labels, set In progress,
       stamp start_date

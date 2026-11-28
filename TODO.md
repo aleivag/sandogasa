@@ -40,13 +40,13 @@ Re-run the feature check before reusing this reasoning — enabling
 
 ## Generalize the trailing-whitespace check beyond fesco-chair (2026-10-21)
 
-fesco-chair now asserts that nothing it composes ends a line in
+`fesco-chair` now asserts that nothing it composes ends a line in
 whitespace (`sources::assert_no_trailing_whitespace`, the rule in
-DEVELOPMENT.md). The reasoning is not fesco-chair's: trailing
+DEVELOPMENT.md). The reasoning is not `fesco-chair`'s: trailing
 whitespace is invisible in a terminal, so only an assertion catches
 it, and under RFC 3676 `format=flowed` it can reflow a mail in
 somebody else's client. Fifteen other tools print text with no such
-check, and koji-lag writes committed Markdown reports where a stray
+check, and `koji-lag` writes committed Markdown reports where a stray
 space is also diff noise.
 
 Three pieces, in increasing order of churn:
@@ -201,7 +201,7 @@ run left open, for before the next release:
 
 ## At the next breaking release: EPEL Next compared with epochs (2026-11-11, #136)
 
-fedora-cve-triage decides whether an `[epel-all]` bug covers EPEL Next
+`fedora-cve-triage` decides whether an `[epel-all]` bug covers EPEL Next
 by comparing the latest `epel9` and `epel9-next` builds, as dnf would
 choose between them (#120). It compares Koji NVRs, which carry no
 epoch, so an EPEL build with a higher epoch (`foo-1:1.0-1.el9` against
@@ -251,7 +251,7 @@ usage error, and list it under that release's `(breaking)` heading.
      says only "check what your package provides", because inventing a path
      before packaging exists would be worse than saying nothing.
 
-- (2026-08-17) Packaging: koji-lag now links system SQLite through
+- (2026-08-17) Packaging: `koji-lag` now links system SQLite through
   rusqlite, so its Fedora spec needs `BuildRequires: sqlite-devel`
   (`pkgconfig(sqlite3)`) and Debian's needs `libsqlite3-dev`. The
   `bundled` feature is deliberately not used — a vendored C SQLite is
@@ -883,7 +883,7 @@ Re-check at the next breaking release:
     reading the first as the second makes a crate look available when
     it is not. And Debian has only 0.38.4 — which does not matter,
     because no Debian-packaged crate uses quick-xml: only `koji-lag`
-    and `sandogasa-kojihub` do, and neither is in the dbranch chain.
+    and `sandogasa-kojihub` do, and neither is in the `dbranch` chain.
   - **rusqlite 0.40.2** — Fedora 0.38.0 everywhere, so blocked, even
     though Debian testing/unstable already has exactly 0.40.2-2.
   - **serial_test 4.0.1** — Fedora and Debian both 3.4.0. Blocked.
@@ -910,21 +910,21 @@ knowing where to look.
 ## pkg-health after kondo: reuse the graph, score dependencies too (2026-09-06)
 
 Kondo left behind observations pkg-health should report over time, not
-just poi-tracker act on once: whether an owned package is justified (in
+just `poi-tracker` act on once: whether an owned package is justified (in
 some essential inventory), what carries it and whether only through
 devel-only edges (`dependents`), whether it is retired in rawhide yet
 still kept, and the python-usort shape — orphaned but with an ACL of
 yours lingering. The first two are offline once pkg-health can read the
-workspace file and the graph; that code lives in poi-tracker
+workspace file and the graph; that code lives in `poi-tracker`
 (`workspace.rs`, `derive.rs`, `dependents.rs`), so the honest version
-extracts it into a crate (sandogasa-inventory is the natural home) and
+extracts it into a crate (`sandogasa-inventory` is the natural home) and
 gives pkg-health `-w` beside `-i`.
 
 Done 2026-09-08: `-w` and `--graph` on pkg-health `run`, the
 `dependency_health` reading (worst offender with attribution, counts,
 pooled security-bug age p50/p90, direct run-time vs build-only vs
 transitive, `--dependency-depth`), the workspace model moved into
-sandogasa-inventory, `DepsGraph::dependencies{,_by_kind}`. The
+`sandogasa-inventory`, `DepsGraph::dependencies{,_by_kind}`. The
 dependencies' facts live in the health report itself (the same
 per-package entries, reused under `--max-age`) rather than as graph
 annotations — the report is already the store other runs read, and the
@@ -935,18 +935,18 @@ Done 2026-09-08 as well: `justified`, `dependents`, `retired_kept` and
 `run` has no workspace.
 
 Then re-evaluate GitHub #6 (hattrack per-SIG activity) and #8 (openSUSE
-in sandogasa-report), both commented to that effect on 2026-09-07. (#4,
+in `sandogasa-report`), both commented to that effect on 2026-09-07. (#4,
 the bundled-library check, landed the same day.)
 
 ## poi-tracker / sandogasa-pkg-health seam
 
 Decision (2026-07-21): keep both tools — pkg-health **observes**
-(read-only, credential-free, persisted/aged reports), poi-tracker
+(read-only, credential-free, persisted/aged reports), `poi-tracker`
 **acts** (Bugzilla writes, inventory curation). Documented in both
 READMEs. Done (2026-07-21): version classifier extracted to
 `sandogasa_bugclass::semver` (spec parsing to
 `sandogasa_distgit::spec`); pkg-health gained the `pending_update`
-check; semver-audit stays in poi-tracker as the interactive
+check; semver-audit stays in `poi-tracker` as the interactive
 one-shot view. Follow-ups:
 
 ## sandogasa-report
@@ -1008,12 +1008,12 @@ indexed. The archive itself stays the honest check that something
 `Sources` -- since a workflow can report failure and have published
 anyway.
 
-dbranch's upload stage already runs the dput that prints it, so it can
+`dbranch`'s upload stage already runs the dput that prints it, so it can
 restate it at the end of the run, as the push stage restates the CI
 pipeline.
 
 Not done yet for want of a case to test it on: the uploads that
-prompted this are plain dput of debcargo trees, which dbranch does not
+prompted this are plain dput of debcargo trees, which `dbranch` does not
 drive. fnlfmt's first upload is the one to do it with.
 
 ## dbranch: clone and fixup still write gbp.conf separately (2026-10-14)
@@ -1032,7 +1032,7 @@ since the salsa-ci case needs none).
 
 Worth doing only if a packaging repository turns up with a gbp.conf
 that is wrong rather than missing. A missing one means the repository
-was not made by dbranch at all, which is a bigger question than this
+was not made by `dbranch` at all, which is a bigger question than this
 one.
 
 ## A friendlier front end to the Debian BTS (2026-10-21)
@@ -1085,7 +1085,7 @@ a correct file needs the diff from every release architecture, with
 those diffs exist locally: they are in the buildd logs, or in a
 Debusine run's artifacts.
 
-Fetching them is the part dbranch is already placed to do, since it
+Fetching them is the part `dbranch` is already placed to do, since it
 knows how to reach both. The merge is not worth reimplementing --
 `pkgkde-symbolshelper` (`pkg-kde-tools`) merges from build logs
 already, so shell out to it and probe for it at startup like the other
@@ -1178,7 +1178,7 @@ paragraph above, not a repack.
 
 ## dbranch: the debcargo-conf flow is a different shape (2026-10-13)
 
-Every dbranch flow today is gbp's: a packaging branch, merges,
+Every `dbranch` flow today is gbp's: a packaging branch, merges,
 import-orig, pristine-tar, a repo per package. Debian's Rust Team does
 not work that way. `debcargo-conf` is one shared repo holding only
 `src/<crate>/debian/` — a `debcargo.toml`, a changelog, copyright
@@ -1199,7 +1199,7 @@ hand.
 Shape settled (2026-10-13): a **fork of debcargo-conf**, with our
 crates staged in it as `src/sandogasa-*/debian/`. That makes the
 shared-repo question moot — the fork is the one checkout, many crates,
-and dbranch would operate inside it rather than cloning per package.
+and `dbranch` would operate inside it rather than cloning per package.
 It also pays off before anything is accepted: configs for crates
 Debian does not carry yet live in the right structure, can be built
 from locally and uploaded to Debusine, and the eventual contribution
@@ -1215,19 +1215,19 @@ intake).
 
 The four crates are packaged in a fork of debcargo-conf (branch
 `sandogasa` at `salsa.debian.org:michel/debcargo-conf`, checked out in
-`~/src/debian/rust-team/debcargo-conf`). dbranch is
+`~/src/debian/rust-team/debcargo-conf`). `dbranch` is
 `lib = false` there: its `src/lib.rs` exists so the binary and its
 tests can share code, upstream promises it no stability, and shipping
 `librust-dbranch-dev` would publish an API nobody supports. It also
 gives the single binary package CONTRIBUTING.rst asks for.
 
-The cost is that **nothing tests dbranch in Debian**, because two
+The cost is that **nothing tests `dbranch` in Debian**, because two
 independent debcargo rules intersect:
 
 - No `cargo test` at build time for a crate with dev-dependencies.
   `debian/mod.rs:510`: *"don't run any tests, we don't want extra B-D
   on dev-depends / this could potentially cause B-D cycles so we avoid
-  it"*. dbranch dev-depends on sandogasa-cli and tempfile.
+  it"*. `dbranch` dev-depends on `sandogasa-cli` and tempfile.
 - No autopkgtests without a library. The whole `tests/control` block
   is inside `if lib {` (`debian/mod.rs:918`), because the tests are
   generated per library *feature* — every entry is
@@ -1245,7 +1245,7 @@ the version is in the command, so it needs touching every release.
 Not done, because these go to Debusine rather than the archive and
 nothing is lost yet. Settle it when seeking a sponsor — a reviewer
 asking "why no autopkgtest?" deserves better than a shrug, and the
-answer that matters is that Debian would otherwise never test dbranch
+answer that matters is that Debian would otherwise never test `dbranch`
 against *Debian's* dependency versions, which is the one thing our own
 CI and Fedora's `%check` cannot do.
 
@@ -1260,7 +1260,7 @@ what still needs tweaking while tweaking is cheap.
 mechanism; the rest of the chain is where the surprises will be:
 
 1. `sandogasa-config` — small, five deps, all in the archive
-2. `sandogasa-cli` — the one to watch. dbranch uses it with
+2. `sandogasa-cli` — the one to watch. `dbranch` uses it with
    `default-features = false`, but Debian builds a library across its
    feature matrix, so `tls`/`http`/`man` are in scope and that means
    rustls, reqwest and clap_mangen
@@ -1307,21 +1307,21 @@ included, is lost.
 On 2026-11-23 the branch was rebased onto the team's master again (it
 had fallen 1253 commits behind; ours touch only our four directories,
 so the rebase was clean) and all four crates moved to 0.29.0-1 (branch
-head 3a1a7e4a53). dbranch's never-uploaded 0.27.0-2 entry became
+head 3a1a7e4a53). `dbranch`'s never-uploaded 0.27.0-2 entry became
 0.29.0-1, adding `Depends: git` and `Recommends: cme, decopy, glab,
 libconfig-model-dpkg-perl, licenserecon`. All four are published,
 confirmed in the suite's `Sources`: workflows 1651602 (build), 1651619
-(config), 1651649 (cli) and 1651672 (dbranch). The source packages
+(config), 1651649 (cli) and 1651672 (`dbranch`). The source packages
 lint clean (no tags at all).
 
-1651649 reports failure, and will again whenever sandogasa-config and
-sandogasa-cli move to a new version together. Only piuparts' upgrade
+1651649 reports failure, and will again whenever `sandogasa-config` and
+`sandogasa-cli` move to a new version together. Only piuparts' upgrade
 test on amd64 failed: it first installs the version already in the
 suite, librust-sandogasa-cli-dev 0.27.0-1, which depends on
 librust-sandogasa-config-0.27, and the suite keeps only the newest
-version of each package, so sandogasa-config 0.29.0-1 had already
+version of each package, so `sandogasa-config` 0.29.0-1 had already
 replaced it. Nothing to fix; the archive keeps a coherent old set to
-upgrade from. dbranch's own upgrade test passes, since its old version
+upgrade from. `dbranch`'s own upgrade test passes, since its old version
 depends on no sandogasa crate.
 
 The Debusine client's config, `~/.config/debusine/client/config.ini`,
@@ -1334,7 +1334,7 @@ What it took, beyond the anstream patch that was already there:
 
 - No `test_depends`: with `lib = false` there are no autopkgtests to
   give it to (see "dbranch is untested in Debian" above). It was
-  `[packages.lib] test_depends = ["git"]` while dbranch still had a
+  `[packages.lib] test_depends = ["git"]` while `dbranch` still had a
   library package, because the tests spawn git.
 - `[source] section = "devel"` — with no library package, debcargo
   has nothing else to take the source section from, and the binary
@@ -1383,8 +1383,8 @@ whole envelope (`static_parameters`, `runtime_parameters`,
 
 Note the upload is a plain `dput` to the Debusine workspace, not
 `dbranch update --debusine`: these are debcargo-generated trees, with
-no git packaging repo or gbp.conf for dbranch's flow to drive. Which
-is its own small irony worth noticing — dbranch cannot yet package
+no git packaging repo or gbp.conf for `dbranch`'s flow to drive. Which
+is its own small irony worth noticing — `dbranch` cannot yet package
 itself the way it packages everything else.
 
 `cargo debstatus -p dbranch` reports every dependency in the archive,
@@ -1398,7 +1398,7 @@ changelog, control and copyright that want a `debcargo.toml`.
 ## anstream range: the floor cannot be tested here (2026-10-13, #47)
 
 `anstream = ">=0.6.21, <2"` in the workspace `Cargo.toml` is there so
-dh-cargo can resolve dbranch against Debian's archive, which has
+dh-cargo can resolve `dbranch` against Debian's archive, which has
 0.6.21. Unlike the ranges the Dependencies section of CLAUDE.md
 describes, **this one's floor cannot be verified by
 `cargo update -p anstream --precise 0.6.21`** — the attempt fails
@@ -1435,20 +1435,20 @@ us — from carrying that patch.
 ## rusqlite range: RUSTSEC-2026-0459 (2026-11-10)
 
 `rusqlite = ">=0.38, <0.42"` in the workspace `Cargo.toml` takes
-koji-lag past RUSTSEC-2026-0459 (C SQLite CVE-2026-119375, in the
+`koji-lag` past RUSTSEC-2026-0459 (C SQLite CVE-2026-119375, in the
 SQLite `libsqlite3-sys` bundles before 0.39.0) while Fedora still
 ships rusqlite 0.38.0 / libsqlite3-sys 0.36.0 on rawhide, f44, f43,
-epel10 and epel9. We are not exposed: koji-lag does not enable
+epel10 and epel9. We are not exposed: `koji-lag` does not enable
 `bundled`, so it links the system SQLite, and it only opens its own
 cache database, never a database and `-wal` someone else wrote. The
 lock pins 0.41.1 (libsqlite3-sys 0.39.1), so `cargo audit` is clean
 without an ignore.
 
-Both ends tested on 2026-11-10: koji-lag's tests pass at 0.38.0
+Both ends tested on 2026-11-10: `koji-lag`'s tests pass at 0.38.0
 (`cargo update -p rusqlite --precise 0.38.0`) and at 0.41.1.
 Re-test both at each release while the range stands, and tighten to
 `"0.41"` once Fedora ships rust-rusqlite 0.41 on every branch above.
-Debian is unchecked (no Debian box at hand): koji-lag is not headed
+Debian is unchecked (no Debian box at hand): `koji-lag` is not headed
 for Debian, but check `rmadison -s unstable rust-rusqlite` before
 tightening.
 
@@ -1487,10 +1487,10 @@ tightening.
   for templates rather than a flag per knob.
 
   Settled (2026-10-13): layered, the way config is everywhere else, so
-  that dbranch packaged for Debian finds what the package installed
+  that `dbranch` packaged for Debian finds what the package installed
   while a checkout still runs without any of it in place. Two layers,
   and they are not the same kind of thing — a lesson from the RPM
-  Fusion inventory the same day: templates dbranch *ships* are data
+  Fusion inventory the same day: templates `dbranch` *ships* are data
   and belong under `<datadir>/dbranch/templates/` (`/usr/share`,
   relocatable with `$SANDOGASA_DATADIR`), because `/etc` would make
   them `%config(noreplace)` and pin every user to whatever shipped
@@ -1648,13 +1648,13 @@ the error message from a sync against an unknown branch says.
   keep/explain/remove resolver. Possible future fits (per-item interactive
   loops, but their decisions are *actions* not finding-validity, so adoption
   would reshape semantics — lower priority):
-  - hs-relmon `prune-archived` / `review` — add an "explain" reason when
+  - `hs-relmon` `prune-archived` / `review` — add an "explain" reason when
     keeping an ahead-of-stock build / skipping a karma vote.
-  - poi-tracker `triage-updates` AskClose — per-bug explain instead of one
+  - `poi-tracker` `triage-updates` AskClose — per-bug explain instead of one
     batch y/N.
-  - hs-intake `safe-to-backport` — only if it grows an interactive mode that
+  - `hs-intake` `safe-to-backport` — only if it grows an interactive mode that
     breaks the aggregated "concerns" into per-item findings.
-  Not applicable: sandogasa-pkg-health, koji-diff, cpu-sig-tracker, dbranch.
+  Not applicable: `sandogasa-pkg-health`, `koji-diff`, `cpu-sig-tracker`, `dbranch`.
 
 ## hs-relmon
 
@@ -1768,7 +1768,7 @@ the error message from a sync against an unknown branch says.
   COPR recorded on the review request and found again from it, and
   `fedora-review-digest` enabling it for the review run by itself.
 
-  It goes in ebranch, as a `copr-status` subcommand. ebranch already
+  It goes in `ebranch`, as a `copr-status` subcommand. `ebranch` already
   owns every action the report dispatches to — `file-request`,
   `resolve`, `check-update --submit`, `check-pkg-reviews` — and
   already takes a COPR project as a `check-update` subject. The
@@ -1780,15 +1780,15 @@ the error message from a sync against an unknown branch says.
 
   | state              | observed via            | next action              |
   |--------------------|-------------------------|--------------------------|
-  | staged             | sandogasa-copr monitor  | file a review request    |
+  | staged             | `sandogasa-copr` monitor  | file a review request    |
   | review filed       | Bugzilla Package Review | wait / nag               |
   | review approved    | the fedora-review flag  | SCM request              |
-  | repo created       | sandogasa-distgit       | import + build           |
-  | in rawhide         | sandogasa-koji          | ebranch file-request     |
-  | branched           | dist-git branches       | ebranch resolve          |
+  | repo created       | `sandogasa-distgit`       | import + build           |
+  | in rawhide         | `sandogasa-koji`          | `ebranch` file-request     |
+  | branched           | dist-git branches       | `ebranch` resolve          |
   | built for target   | Koji / side tag         | check-update --submit    |
-  | in update          | sandogasa-bodhi         | wait / karma             |
-  | stable             | sandogasa-bodhi         | done                     |
+  | in update          | `sandogasa-bodhi`         | wait / karma             |
+  | stable             | `sandogasa-bodhi`         | done                     |
 
   An existing package being updated skips the first four states and
   enters at "in rawhide" with a new version, so this is one model
@@ -1815,7 +1815,7 @@ the error message from a sync against an unknown branch says.
   - in both → refresh the observable fields (version, build state);
   - in the file, not in the COPR → keep it, and stop calling it
     staged. It is finished, or moved on. Dropping it needs an
-    explicit `--prune`, following poi-tracker's convention.
+    explicit `--prune`, following `poi-tracker`'s convention.
 
   State is not monotonic per package, which is the part worth
   getting right: the review states happen once in a package's life,
@@ -1849,7 +1849,7 @@ the error message from a sync against an unknown branch says.
     needs and would otherwise have to derive.
 
   Seeding is not one path, and the COPR is the primary one: point
-  ebranch at an existing project and it should create the ledger
+  `ebranch` at an existing project and it should create the ledger
   from what is built there, with no prior analysis. A `check-crate
   --toml` run is an alternative seed for work that starts from a
   crate rather than a COPR ("these 8 crates need packaging, in this
@@ -1865,8 +1865,8 @@ the error message from a sync against an unknown branch says.
   only for the "branched, not built" action, and its absence should
   degrade that to an unordered list rather than blocking the report.
 
-  An explicit path fits ebranch's habits better than a
-  `dirs::state_dir()` location (only fesco-chair uses that today,
+  An explicit path fits `ebranch`'s habits better than a
+  `dirs::state_dir()` location (only `fesco-chair` uses that today,
   for its saved agenda), and an effort file is something you may
   want to keep beside the work rather than under `~/.local/state`.
 
@@ -2019,7 +2019,7 @@ the error message from a sync against an unknown branch says.
   per-target section yet, which is exactly the state the
   uutils-and-nushell effort is in now.
 
-  Write the settled model into ebranch's DEVELOPMENT.md when the
+  Write the settled model into `ebranch`'s DEVELOPMENT.md when the
   work starts; it lives here until then because none of it exists.
 
 ## fedora-cve-triage: find the affected tool by name, not by position (2026-08-25)

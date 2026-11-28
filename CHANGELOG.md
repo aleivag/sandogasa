@@ -35,8 +35,8 @@ Fixes #281
 
 ### The Bugzilla email and the Fedora account are kept once, for every sandogasa tool
 
-fedora-cve-triage, poi-tracker, fedora-review-digest and ebranch each
-asked for the same Bugzilla email, and ebranch and sandogasa-pkg-acl
+`fedora-cve-triage`, `poi-tracker`, `fedora-review-digest` and `ebranch` each
+asked for the same Bugzilla email, and `ebranch` and `sandogasa-pkg-acl`
 each kept the same Fedora account, so someone running several tools set
 each one in every tool, and a change meant finding every copy. Like the
 Jira email before them, both are now kept once in
@@ -59,35 +59,35 @@ removing another tool's copy; declined, the tool keeps its own. Once
 moved, the value is not asked about again on a plain `config` run, as a
 saved one is not. A tool's own value that differs from the shared one
 is kept, as it may be meant for that tool alone, but `config` now says
-that it differs, and `config --all` asks which to use. fedora-review-digest's `--post` takes the shared email
-too, and saves one it asks for there. sandogasa-pkg-acl saves the
-account its dist-git token belongs to. sandogasa-report's profiles
+that it differs, and `config --all` asks which to use. `fedora-review-digest`'s `--post` takes the shared email
+too, and saves one it asks for there. `sandogasa-pkg-acl` saves the
+account its dist-git token belongs to. `sandogasa-report`'s profiles
 describe other people as well, so nothing moves out of them; a profile
 without a Bugzilla email of its own takes the shared one when its FAS
 username is the shared one, before asking FASJSON.
 
 A tool's copy for another Bugzilla than the one asked about, such as
-ebranch's or poi-tracker's set up for RPM Fusion's, is neither offered
+`ebranch`'s or `poi-tracker`'s set up for RPM Fusion's, is neither offered
 nor removed: `identity::FIELDS` now records the setting naming each
 tool's instance and the host it uses otherwise. Forge usernames stay in
-sandogasa-report's profiles, the only place they are kept.
+`sandogasa-report`'s profiles, the only place they are kept.
 
 Resolves #259
 
 ### config prompts list a tool's permissions one group per line when they don't fit
 
 A `config` prompt said what to grant a token as one list item per tool,
-wrapped onto further lines when long, so cpu-sig-tracker's Jira scopes
+wrapped onto further lines when long, so `cpu-sig-tracker`'s Jira scopes
 broke across two lines mid-list. An item too long for one line now names
 the tool, with each group of permissions as a bullet under it. The line
 saying a token was kept in the desktop keyring wraps at 78 columns too.
 
 ### cpu-sig-tracker keeps the Jira email where every sandogasa tool can read it
 
-The Jira account email lived in cpu-sig-tracker's own config, so cbspkg,
+The Jira account email lived in `cpu-sig-tracker`'s own config, so `cbspkg`,
 which is to comment on RHEL Jira issues (#156), would have had to ask
 for it again, as several tools already ask for the same Bugzilla email
-and Fedora login each. sandogasa-config now has a shared file,
+and Fedora login each. `sandogasa-config` now has a shared file,
 `~/.config/sandogasa/config.toml` over `/etc/sandogasa/config.toml`,
 holding the person's accounts per service host, as the keyring holds
 their tokens (`[jira."redhat.atlassian.net"] email = …`). A tool reads
@@ -96,7 +96,7 @@ before has to change. `cpu-sig-tracker config` offers the email from
 there, or from another tool, saves the accepted email there, and moves
 an email found in its own file over, asking before replacing a
 different shared value or removing another tool's copy; an email that
-differs and is kept is used by cpu-sig-tracker alone. The other tools'
+differs and is kept is used by `cpu-sig-tracker` alone. The other tools'
 accounts follow in a later change. Refs #259.
 
 Changing the Jira email at `config` while pressing Enter to keep the
@@ -164,7 +164,7 @@ an upper bound per series); every other shape is left unread. A fixed
 version supplied by hand or confirmed at the prompt still decides,
 unless the CNA gives it too. Fixes #272.
 
-sandogasa-cve's `cveorg::Record` gains `ranges`, and `facts` gains
+`sandogasa-cve`'s `cveorg::Record` gains `ranges`, and `facts` gains
 `resolved_from_cna` and `VersionSource::Cna`.
 
 ### fedora-cve-triage leaves a bug alone once its finding is answered
@@ -208,10 +208,10 @@ groups left out for having no mailing list or for not being dist-git
 groups, before searching. Both need a Kerberos ticket, which the run
 offers to get at a terminal. Resolves #219.
 
-sandogasa-fasjson gains `FasjsonClient::group` and `user_groups`, a
+`sandogasa-fasjson` gains `FasjsonClient::group` and `user_groups`, a
 `FasGroup` model with the group's mailing list, and
 `kerberos::ensure_ticket`, which renews a ticket or gets a new one as
-needed; fesco-chair and sandogasa-hattrack now use it instead of their
+needed; `fesco-chair` and `sandogasa-hattrack` now use it instead of their
 own copies, hattrack still offering a failed attempt again. A new ticket
 comes from `fkinit` where fedora-packager-kerberos is installed. For an
 account with a one-time password, the plain `kinit` both tools ran asks
@@ -219,12 +219,12 @@ only "Enter OTP Token Value", which wants the password and the code
 typed together, and fails when given the code alone; fkinit asks for
 each.
 
-sandogasa-distgit gains `DistGitClient::groups`, every dist-git group.
+`sandogasa-distgit` gains `DistGitClient::groups`, every dist-git group.
 
 ### koji-lag no longer depends on sandogasa-inventory
 
-Building the workspace with cargo 1.100 warned that koji-lag did not
-use its `sandogasa-inventory` dependency (#260). koji-lag stopped
+Building the workspace with cargo 1.100 warned that `koji-lag` did not
+use its `sandogasa-inventory` dependency (#260). `koji-lag` stopped
 reading inventories when its `fetch` command was retired (abbc3891),
 and the dependency was left behind; it is removed. Fixes #260.
 
@@ -243,7 +243,7 @@ request per 6 s between CVEs, and across issues in `status --refresh`,
 where a CVE two issues name is asked about once. Red Hat, cve.org and
 GitHub are asked about four CVEs at a time, and a draft with several
 CVEs says it is rating them, since NVD's pace makes that take a while.
-sandogasa-cve's `NvdCache` gains `cached`, which reads an answer already
+`sandogasa-cve`'s `NvdCache` gains `cached`, which reads an answer already
 fetched without asking NVD, and `with_interval`, a pace for a test's
 server.
 
@@ -315,7 +315,7 @@ the checkout lacks the same way. They used to run `centpkg sources`,
 which knows only CentOS Stream's lookaside, so a package following
 Fedora could not have its files uploaded, and which reads the
 checked-out branch's `sources`, so the checkout was switched to the
-branch and back for it. Neither is needed now, and cbspkg no longer
+branch and back for it. Neither is needed now, and `cbspkg` no longer
 needs `centpkg`. A file in the checkout with another sum than
 `sources` names is now an error, as it is for `srpm`, rather than
 fetched again over it.
@@ -327,7 +327,7 @@ have.
 
 ### A command fed input that it does not read reports its own exit status
 
-`sandogasa-cli`'s `run_required_with_input`, which dbranch uses to
+`sandogasa-cli`'s `run_required_with_input`, which `dbranch` uses to
 start a Debusine workflow from data on stdin, wrote the input before
 waiting for the command. A command that exited without reading it all,
 as one does when it fails early, closed the pipe under the write, and
@@ -360,7 +360,7 @@ and building the SRPM locally failed outright (#237). rpm now refuses
 the `%patch1` spelling Stream's specs still use, while the rpm in CBS's
 buildroots takes it as it is.
 
-cbspkg now defines a `patch1` macro meaning `%patch -P 1`, one for each
+`cbspkg` now defines a `patch1` macro meaning `%patch -P 1`, one for each
 such line in the spec, whenever it runs `rpmspec` or `rpmbuild -bs`,
 so the spec reads on the host as it does in CBS. The spec itself is
 not changed, and neither is the copy in the SRPM; `--explain` shows
@@ -475,16 +475,16 @@ A CVE NVD had not copied from cve.org yet stayed missing for a day. NVD
 answers such a lookup with an empty list, and `NvdCache` kept that
 answer on disk like any other, so a `cpu-sig-tracker jira` draft made
 an hour later, after NVD had published the record, still had no NVD
-rating, and fedora-cve-triage still read the CVE without NVD's product
+rating, and `fedora-cve-triage` still read the CVE without NVD's product
 data.
 
 An answer with no record of the CVE is now kept on disk for an hour
 rather than a day, so the first run after that asks NVD again. Runs
-within the hour still reuse it, so fedora-cve-triage, run again over
+within the hour still reuse it, so `fedora-cve-triage`, run again over
 the bot's newest bugs, does not wait 6 s for each CVE NVD lacks (#244).
 Within a run the answer is remembered, so the checks do not each ask.
-This applies to every user of `NvdCache`: fedora-cve-triage,
-cpu-sig-tracker and ebranch.
+This applies to every user of `NvdCache`: `fedora-cve-triage`,
+`cpu-sig-tracker` and `ebranch`.
 
 ### sandogasa-cli: a cached entry's age
 
@@ -511,11 +511,11 @@ or changed in signature:
   holds already, for a caller that reads more than the ratings from
   them and so asks each source once;
 - `facts::first_sentence`, the first sentence of a CVE's description,
-  moved from fedora-cve-triage so cpu-sig-tracker can name an issue by
+  moved from `fedora-cve-triage` so `cpu-sig-tracker` can name an issue by
   it.
 - `sources::Endpoints` and `Sources::with_endpoints`, to ask Red Hat,
   cve.org, GitHub and OSV at other addresses, such as a test's server
-  on loopback. cpu-sig-tracker's tests used to ask the real services
+  on loopback. `cpu-sig-tracker`'s tests used to ask the real services
   for a CVE's ratings, and their tests stayed green offline only
   because a lookup that fails leaves a CVE unrated.
 
@@ -587,7 +587,7 @@ comments, after the last patch line (`add_patch`); tell whether `%prep`
 applies patches itself (`applies_patches_itself`); raise `Release:` by
 one (`bump_release`, which refuses `%autorelease`); and add a
 `%changelog` entry on top (`add_changelog_entry`). They are what
-cpu-sig-tracker's import of another distribution's fix into a Proposed
+`cpu-sig-tracker`'s import of another distribution's fix into a Proposed
 Update builds on. Refs #233.
 
 ### sandogasa-report finds a PR applied with its own, earlier commit date
@@ -608,7 +608,7 @@ not taken for it.
 only for the opened list. Every closed-unmerged PR in the opened,
 reviewed and commented-on lists is now checked, once, a few at a time
 and saying so, and marked alike in each, entries from the events
-stream included. sandogasa-github's and sandogasa-forgejo's `CommitAuthor`
+stream included. `sandogasa-github`'s and `sandogasa-forgejo`'s `CommitAuthor`
 gain `date`. Fixes #230.
 
 ### sandogasa-report config --token says to pass the main config
@@ -701,7 +701,7 @@ list is kept for good after the first lookup. Fixes #226.
 
 ### hs-relmon compares a rebased package with its own release's CentOS Stream
 
-hs-relmon compared every Hyperscale build with the newest CentOS
+`hs-relmon` compared every Hyperscale build with the newest CentOS
 Stream, by version only. A package the SIG rebases on its own
 release's stock, as kexec-tools and openssh are, was misjudged: on
 2026-11-20 c9s had moved openssh to 9.9p1-17 and c10s to 9.9p1-34,
@@ -723,7 +723,7 @@ a build; `hyperscale_rows` now takes a `Reference`. Refs #209.
 
 ### hs-relmon reads Fedora and CentOS Stream versions with fedrq
 
-Since 2026-11-20 Repology has at times answered hs-relmon with a bot
+Since 2026-11-20 Repology has at times answered `hs-relmon` with a bot
 check, and a refusal emptied the Fedora and CentOS Stream columns of
 `check-latest` and `check-manifest` and left every package tracked
 against them without a version to compare with, so no issue was filed,
@@ -812,7 +812,7 @@ When `cbspkg promote` moved a Hyperscale build, the tracking issue got
 a comment and a `stage::` label, but the version table in its
 description kept the builds from before. kexec-tools' issue said
 2.0.32 was ready for testing right under a table saying testing had
-2.0.29. hs-relmon's next scan would fix the table, but only when
+2.0.29. `hs-relmon`'s next scan would fix the table, but only when
 Repology answers, and since 2026-11-20 Repology has been answering
 with a bot check (#209), so the table could stay stale for days.
 
@@ -824,15 +824,15 @@ collections. Their status compares each build with the version in
 the issue's title. No other row is recomputed: the upstream, Fedora
 and CentOS Stream rows from Repology stay as they are, as does the
 not-built line below the table. The plan shown before confirming says
-which release's rows will be updated. hs-relmon and cbspkg now draw
+which release's rows will be updated. `hs-relmon` and `cbspkg` now draw
 the table with the same code, `sandogasa_cbs::issue_table`.
 
-cpu-sig-tracker's issues have no such table. The one line a promotion
+`cpu-sig-tracker`'s issues have no such table. The one line a promotion
 affects there, an **Expected fix** still `_(unknown)_`, is filled by
 `status --refresh` once the SIG's build is in testing, as before.
 
 Of builds of one version in several variants, the row keeps the one
-it shows: hs-relmon picks the one built last, which comparing NVRs
+it shows: `hs-relmon` picks the one built last, which comparing NVRs
 would not, so the two tools would otherwise keep swapping it.
 
 `sandogasa_cbs::packages::latest_in_tags` now reads a tag the hub does
@@ -864,7 +864,7 @@ On 2026-11-22 the repository moved from the slopfest organization to
 https://github.com/michel-slm/sandogasa. GitHub redirects the old
 URLs, including clones and pushes, as long as no new repository takes
 the old name. The crates' `repository` field, the READMEs, the release
-check's and fedora-review-digest's user agents, and the links in
+check's and `fedora-review-digest`'s user agents, and the links in
 CONTRIBUTING.md now name the new location; crates.io shows it from the
 next publish. Packagers should update a spec's `URL:` and `Source:` to
 match.
@@ -885,7 +885,7 @@ GitHub redirects the old name, which ends if a new repository takes
 it; otherwise the lines to add are printed. Notes from a private
 directory and embargoed notes are never sent, and a repository GitHub
 refuses to show, rather than does not find, fails the lookup with
-GitHub's reason. sandogasa-github gains `current_repo_names`, the
+GitHub's reason. `sandogasa-github` gains `current_repo_names`, the
 batched lookup.
 
 `notes --rewrite-moved` then changes the `url:` line of the note files
@@ -900,7 +900,7 @@ to where it is now. Resolves #217.
 
 ### koji-diff fetches build logs with a timeout and its user agent
 
-koji-diff downloaded build logs from the packages tree with a bare
+`koji-diff` downloaded build logs from the packages tree with a bare
 request: no timeout, so a stalled server could hang it, and no user
 agent. It also left the TLS provider to whatever code ran before it.
 The binary installs that provider at startup, but in the tests it
@@ -957,11 +957,11 @@ occurrence to the first day, since moving it in the same save leaves
 fedocal keeping a copy of the old series. Every entry is shown before
 anything is written, and read back afterwards. Resolves #186.
 
-sandogasa-fedocal gains what this needs: `Session::add_like` adds an
+`sandogasa-fedocal` gains what this needs: `Session::add_like` adds an
 entry like an existing one, from its edit form, with a new start day
 and an optional `Repeat`; `Changes::move_to`, `Changes::single` and
 `Changes::repeat` move an entry (timed or full-day) and stop or set its
-repeat. sandogasa-cli gains `date::span_end`, which reads a span such
+repeat. `sandogasa-cli` gains `date::span_end`, which reads a span such
 as `6m` or `2w` for a `--for` option.
 
 ### fedora-cve-triage's claim prompt calls only the bugs it closes closed

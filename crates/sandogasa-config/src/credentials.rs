@@ -437,6 +437,8 @@ pub fn markdown() -> String {
          token and what the other tools sharing it need.\n\n\
          | Tool | Tokens and API keys | Logins |\n| --- | --- | --- |\n",
     );
+    let names = tools();
+    let code = |text: &str| code_names(text, &names);
     for tool in tools() {
         let tokens: Vec<String> = SERVICES
             .iter()
@@ -454,7 +456,7 @@ pub fn markdown() -> String {
             false => items.join("<br>"),
         };
         out.push_str(&format!(
-            "| {tool} | {} | {} |\n",
+            "| `{tool}` | {} | {} |\n",
             cell(tokens),
             cell(logins.iter().map(|l| l.to_string()).collect())
         ));
@@ -473,16 +475,21 @@ pub fn markdown() -> String {
             s.what,
         ));
         if !s.note.is_empty() {
-            out.push_str(&format!(" {}", s.note));
+            out.push_str(&format!(" {}", code(s.note)));
         }
         out.push_str("\n\n| Tool | Needs | For |\n| --- | --- | --- |\n");
         for u in s.uses {
-            out.push_str(&format!("| {} | {} | {} |\n", u.tool, u.needs, u.why));
+            out.push_str(&format!(
+                "| `{}` | {} | {} |\n",
+                u.tool,
+                code(u.needs),
+                code(u.why)
+            ));
         }
         if !s.all.is_empty() {
             out.push_str("\nFor all of these tools:\n\n");
             for item in s.all {
-                out.push_str(&format!("- {item}\n"));
+                out.push_str(&format!("- {}\n", code(item)));
             }
         }
     }
@@ -494,7 +501,12 @@ pub fn markdown() -> String {
          | Login | Used by | Setup |\n| --- | --- | --- |\n",
     );
     for l in LOGINS {
-        out.push_str(&format!("| {} | {} | {} |\n", l.name, l.uses, l.setup));
+        out.push_str(&format!(
+            "| {} | {} | {} |\n",
+            l.name,
+            code(l.uses),
+            code(l.setup)
+        ));
     }
     out
 }
@@ -582,6 +594,55 @@ fn host(url: &str) -> String {
 fn same_site(base: &str, page: &str) -> bool {
     let (a, b) = (host(base), host(page));
     a.is_empty() || a == b || a.ends_with(&format!(".{b}")) || b.ends_with(&format!(".{a}"))
+}
+
+/// `text` with each of `names` set in backticks, as the docs write
+/// tool names, except inside code spans and where the name is part of
+/// a longer word, a path or a file name (`hs-relmon-x`, `~/.cache/x/`,
+/// `x.toml`).
+fn code_names(text: &str, names: &[&str]) -> String {
+    let mut names = names.to_vec();
+    names.sort_by_key(|n| std::cmp::Reverse(n.len()));
+    let word = |c: char| c.is_alphanumeric() || "-_/.~`".contains(c);
+    text.split('`')
+        .enumerate()
+        .map(|(i, part)| {
+            if i % 2 == 1 {
+                return part.to_string();
+            }
+            let mut out = String::new();
+            let mut rest = part;
+            let mut prev: Option<char> = None;
+            'outer: while let Some(c) = rest.chars().next() {
+                if !prev.is_some_and(word) {
+                    for name in &names {
+                        let Some(after) = rest.strip_prefix(name) else {
+                            continue;
+                        };
+                        let mut next = after.chars();
+                        let ends = match next.next() {
+                            None => true,
+                            Some('.') => !next.next().is_some_and(char::is_alphanumeric),
+                            Some(c) => !(c.is_alphanumeric() || "-_/".contains(c)),
+                        };
+                        if ends {
+                            out.push('`');
+                            out.push_str(name);
+                            out.push('`');
+                            prev = name.chars().last();
+                            rest = after;
+                            continue 'outer;
+                        }
+                    }
+                }
+                out.push(c);
+                prev = Some(c);
+                rest = &rest[c.len_utf8()..];
+            }
+            out
+        })
+        .collect::<Vec<_>>()
+        .join("`")
 }
 
 /// Every tool the page covers, sorted: those keeping a secret or
@@ -742,6 +803,26 @@ mod tests {
     /// `docs/tokens.md` is this table, when the crate is built in a
     /// checkout; `make tokens` writes it.
     #[test]
+    fn the_page_sets_tool_names_in_backticks() {
+        let names = ["ebranch", "hs-relmon"];
+        assert_eq!(
+            code_names("RPM Fusion's for ebranch; hs-relmon, ebranch.", &names),
+            "RPM Fusion's for `ebranch`; `hs-relmon`, `ebranch`."
+        );
+        assert_eq!(
+            code_names("`ebranch config` and ebranch", &names),
+            "`ebranch config` and `ebranch`"
+        );
+        assert_eq!(
+            code_names(
+                "hs-relmon-x, ~/.cache/ebranch/, ebranch.toml, xebranch",
+                &names
+            ),
+            "hs-relmon-x, ~/.cache/ebranch/, ebranch.toml, xebranch"
+        );
+    }
+
+    #[test]
     fn the_docs_page_matches_the_table() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         // Only the workspace has the page: a crate's tarball has
@@ -796,9 +877,9 @@ mod tests {
         assert!(md.contains("created at <https://meta.sr.ht/oauth2/personal-token>."));
         assert!(md.contains("| crates.io | releasing sandogasa"));
         assert!(md.contains(
-            "| sandogasa-report | [Forgejo](#forgejo): issue Read, repository Read, user Read<br>"
+            "| `sandogasa-report` | [Forgejo](#forgejo): issue Read, repository Read, user Read<br>"
         ), "{md}");
-        assert!(md.contains("| specport | none | none |"), "{md}");
+        assert!(md.contains("| `specport` | none | none |"), "{md}");
         assert!(
             md.contains("[Fedora dist-git (Pagure)](#fedora-dist-git-pagure)"),
             "{md}"

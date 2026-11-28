@@ -70,7 +70,7 @@ behavior.
 ## Why blocking, not async
 
 `sandogasa-gitlab` is blocking; this client matches it so a
-single sandogasa-report run can drive both forges through the
+single `sandogasa-report` run can drive both forges through the
 same per-instance loop without an async boundary in the middle.
 `sandogasa-bodhi` is async because it predates that pattern. If
 the async story consolidates later, both clients can move

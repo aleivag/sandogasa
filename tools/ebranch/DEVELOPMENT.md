@@ -227,13 +227,13 @@ blocker is what stops a dependency stack being branched one layer at a
 time, so a blocked request is still worth escalating.
 
 A third case settles it without dist-git at all: a request **assigned
-to the person running ebranch**. Handing the bug over is how a
+to the person running `ebranch`**. Handing the bug over is how a
 maintainer signs off, and it usually arrives with the branch and the
 ACL. The ping sets `needinfo?` on `assigned_to`, so pinging then asks
 that same person for information about the request they are chasing.
 
 Compare the assignee against the configured Bugzilla email, **not the
-bug's creator**. The tempting shortcut — ebranch filed these, so the
+bug's creator**. The tempting shortcut — `ebranch` filed these, so the
 reporter is the asker — is wrong, and quietly: `escalate` exists partly
 to chase requests *other people* filed and this one adopted, which the
 README calls out. rhbz#2368920 was filed by Kristian and assigned to
@@ -625,7 +625,7 @@ it looked complete.
 
 ## Cached data is marked when used and removed only on request
 
-Data kept under `~/.cache/ebranch/` grows for as long as ebranch is
+Data kept under `~/.cache/ebranch/` grows for as long as `ebranch` is
 used: dist-git clones, downloaded update builds, crates.io and NVD
 answers. Access times cannot say what is still in use (a fetch inside
 a clone never lists its top directory, backups and indexers refresh

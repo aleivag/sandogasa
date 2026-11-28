@@ -54,7 +54,7 @@ cpu-sig-tracker untag <nvr> [--release c10s]
 
 - **`dump-inventory`**: enumerate packages tagged in
   `<release>-proposed_updates` (via `koji list-tagged`), emit a
-  sandogasa-inventory TOML with one package per entry plus NVR
+  `sandogasa-inventory` TOML with one package per entry plus NVR
   metadata. Packages that already have tracking issues get linked.
 - **`file-issue`**: given an MR URL (and optionally affected /
   expected-fix versions), file a standardized tracking issue in

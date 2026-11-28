@@ -351,7 +351,7 @@ asymmetry is what lets a sweep bound its own work.
 
 ## A published report is not regenerated to tidy it
 
-Every report carries a `generator` field naming the koji-lag release
+Every report carries a `generator` field naming the `koji-lag` release
 that wrote it, so a published tree says what produced each file. The
 point of the stamp is that months *stay* as the release of their day
 wrote them: regenerating an old month to make the tree uniform is

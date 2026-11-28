@@ -1163,7 +1163,7 @@ more onto one guest would make things worse rather than better. We are
 asking which, not suggesting the number is wrong.
 
 **Q9. Which hosts belong to which channel?** Asked because we cannot
-currently answer it ourselves: koji-lag stores `channels` and `host_config`
+currently answer it ourselves: `koji-lag` stores `channels` and `host_config`
 but not the mapping between them, so the figures in Q8 are "which hosts
 *served* each channel in September", not membership — a host can belong to a
 channel and have taken no task from it. `listChannels`/`listHosts` would

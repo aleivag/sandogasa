@@ -66,7 +66,7 @@ client of its own and no pacing: `Sources::cveorg` fetches the record
 like Red Hat's and OSV's, into the caller's disk cache, and
 `cveorg::parse` reads it. An id that is only reserved answers 404, which
 `Sources` gives as `None`, the same as no answer; a caller that must
-tell the two apart (cpu-sig-tracker's disclosure check) makes the
+tell the two apart (`cpu-sig-tracker`'s disclosure check) makes the
 request itself.
 
 `Record::as_nvd` exists so that code written against `CveResponse` can
@@ -104,7 +104,7 @@ that cannot be judged alike. Six records sampled on 2026-11-23 had five:
 This was parked at first, since a range read wrongly can close a bug.
 Not reading it was wrong in the other direction (#272): CVE-2026-123273
 is fixed in ImageMagick 7.1.2-35 and 6.9.13-60, NVD had not analyzed
-it, and with only the 7.x fix known, fedora-cve-triage told a
+it, and with only the 7.x fix known, `fedora-cve-triage` told a
 maintainer whose EPEL 8 and 9 builds of 6.9.13.60 were fixed that they
 were not. The CNA's two ranges, `7.0.0` to `7.1.2-35` and `0` to
 `6.9.13-60`, said so.
@@ -133,7 +133,7 @@ its bound stand in for its fix, beside the series that have one.
 
 Callers use it only where NVD gives no fix and no ranges, like every
 source here other than NVD: NVD's CPE data stays authoritative. So far
-only fedora-cve-triage does, before GitHub's advisories, and a version
+only `fedora-cve-triage` does, before GitHub's advisories, and a version
 supplied by hand or confirmed at the prompt decides there unless it is
 one of the CNA's own fixes; `fix_facts`, which the other tools use,
 does not read it yet.
