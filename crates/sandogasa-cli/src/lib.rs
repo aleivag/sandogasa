@@ -40,9 +40,13 @@ pub mod http;
 pub mod man;
 pub mod progress;
 pub mod retry;
+#[cfg(feature = "http")]
+pub mod runtime;
 pub mod style;
 
 pub use defaults::{DefaultsTable, parse_with_defaults, parse_with_defaults_and};
+#[cfg(feature = "http")]
+pub use runtime::block_on;
 
 use std::process::{Command, Stdio};
 

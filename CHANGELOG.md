@@ -496,6 +496,14 @@ Within a run the answer is remembered, so the checks do not each ask.
 This applies to every user of `NvdCache`: `fedora-cve-triage`,
 `cpu-sig-tracker` and `ebranch`.
 
+### sandogasa-cli: block on an async client from synchronous code
+
+`block_on(future)`, with the `http` feature, runs an async client's
+future from synchronous code on one tokio runtime per process, built on
+first use, instead of a runtime built by each caller, as
+`cpu-sig-tracker` and `sandogasa-pkg-health` do. `cbspkg`'s Jira
+comments (#156) are its first user. Refs #156.
+
 ### sandogasa-cli: a cached entry's age
 
 `DiskCache::load_aged` returns an entry with its age, for a caller that

@@ -19,6 +19,12 @@ attempts and the backoff (doubling from a base delay, honoring a
 `Retry-After`, never over a cap); `Policy::immediate` waits for
 nothing, for tests.
 
+`block_on(future)` (with the `http` feature, in the `runtime` module)
+runs an async client's future from synchronous code, on one tokio
+runtime the process builds on first use, so a run making many calls
+starts one. It is for code outside a runtime: async code awaits
+instead.
+
 The `cache` module keeps answers between runs (`DiskCache`, one file
 per key, each cache with its own lifetime; `load_aged` also returns an
 entry's age, for an answer the caller holds to a shorter life) and lets a tool expire what

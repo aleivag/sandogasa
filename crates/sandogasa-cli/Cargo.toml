@@ -46,7 +46,9 @@ tls = ["dep:rustls"]
 explain = ["dep:anstream", "dep:anstyle"]
 
 # HTTP plumbing shared by the API-client crates (the `http` module):
-# preconfigured reqwest builders and uniform status/JSON handling.
+# preconfigured reqwest builders and uniform status/JSON handling; and
+# `block_on` (the `runtime` module), to call those async clients from
+# synchronous code on one runtime per process.
 # Off by default so network-free tools don't pull in reqwest.
 http = ["tls", "dep:reqwest", "dep:serde", "dep:tokio"]
 
