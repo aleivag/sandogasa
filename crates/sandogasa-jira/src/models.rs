@@ -3,9 +3,10 @@
 //! Minimal JIRA REST v2 types.
 //!
 //! We only model what callers actually need: an issue's key,
-//! summary, status, resolution, type, priority, components and
-//! affected versions; a project's versions; the fields an issue type
-//! takes; and a new issue to file. Everything else is ignored.
+//! summary, status, resolution, type, priority, components, affected
+//! versions and security level; its comments; a project's versions;
+//! the fields an issue type takes; and a new issue to file. Everything
+//! else is ignored.
 
 use serde::{Deserialize, Serialize};
 
@@ -69,6 +70,13 @@ impl Issue {
             .iter()
             .filter(|l| l.link_type.name == "Duplicate")
             .find_map(|l| l.outward_issue.as_ref().map(|i| i.key.as_str()))
+    }
+
+    /// The security level that restricts who sees the issue
+    /// (`Red Hat Employee`, `Embargoed Security Issue`), or `None` for
+    /// an issue anyone may read.
+    pub fn security_level(&self) -> Option<&str> {
+        self.fields.security.as_ref().map(|s| s.name.as_str())
     }
 
     /// True if the issue is resolved (has a non-null resolution).
@@ -138,6 +146,10 @@ pub struct IssueFields {
     /// out of the answer.
     #[serde(default)]
     pub issuelinks: Vec<IssueLink>,
+    /// The security level, set only on an issue restricted to some
+    /// readers; see [`Issue::security_level`].
+    #[serde(default)]
+    pub security: Option<NamedField>,
 }
 
 /// A link between two issues, from the issue's side: the type, and the
@@ -160,6 +172,33 @@ pub struct IssueLink {
 #[non_exhaustive]
 pub struct LinkedIssue {
     pub key: String,
+}
+
+/// A comment on an issue, from `GET issue/<key>/comment`.
+#[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
+pub struct Comment {
+    /// Defaulted, so a comment missing one is still read: a caller
+    /// looking through the text must not miss any.
+    #[serde(default)]
+    pub id: String,
+    /// The text, in the wiki markup the v2 API speaks.
+    #[serde(default)]
+    pub body: String,
+    /// Absent for a comment by an account since deleted.
+    #[serde(default)]
+    pub author: Option<CommentAuthor>,
+    /// ISO-8601 timestamp, as Jira gives it.
+    #[serde(default)]
+    pub created: Option<String>,
+}
+
+/// Who wrote a [`Comment`].
+#[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
+#[serde(rename_all = "camelCase")]
+pub struct CommentAuthor {
+    pub display_name: String,
 }
 
 /// JIRA exposes many fields as `{name: ..., ...}`; we only need
@@ -315,5 +354,28 @@ mod tests {
         }))
         .unwrap();
         assert!(bare.fix_versions().is_empty() && bare.duplicate_of().is_none());
+    }
+
+    #[test]
+    fn a_restricted_issue_names_its_security_level() {
+        let restricted: Issue = serde_json::from_value(serde_json::json!({
+            "key": "RHEL-3",
+            "fields": {
+                "summary": "s",
+                "status": {"name": "New"},
+                "security": {"id": "10", "name": "Embargoed Security Issue"},
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            restricted.security_level(),
+            Some("Embargoed Security Issue")
+        );
+        let open: Issue = serde_json::from_value(serde_json::json!({
+            "key": "RHEL-4",
+            "fields": {"summary": "s", "status": {"name": "New"}, "security": null}
+        }))
+        .unwrap();
+        assert_eq!(open.security_level(), None);
     }
 }

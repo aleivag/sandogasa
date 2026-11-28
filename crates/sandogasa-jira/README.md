@@ -1,8 +1,8 @@
 # sandogasa-jira
 
 Minimal JIRA REST API client: read an issue, search with JQL, list a
-project's versions and the fields an issue type takes, and file an
-issue.
+project's versions and the fields an issue type takes, file an issue,
+and read and add comments.
 
 Red Hat's issue tracker is the Atlassian Cloud site
 `https://redhat.atlassian.net` (`issues.redhat.com` redirects to it).
@@ -14,7 +14,8 @@ through Atlassian's API gateway, the only place a scoped token is
 honored: `cloud_id(site)` reads the tenant id and
 `gateway_url(&id)` is the base URL to build the client on. A scoped
 token needs `read:jira-user` for `myself()`, `read:jira-work` for
-issues and searches, and `write:jira-work` to file one. A self-hosted
+issues, comments and searches, and `write:jira-work` to file one or
+comment. A self-hosted
 Jira takes a personal access token as a bearer (`with_api_key`).
 `myself()` names the account behind the credentials
 and, by its 401, tells a rejected token from an unreachable server.
@@ -76,7 +77,27 @@ println!("filed {}", created.key);
 # }
 ```
 
-Transitions and comments can be added as callers need them.
+An issue restricted to some readers names its security level
+(`issue.security_level()`, such as `Embargoed Security Issue`), so a
+caller can leave it alone. `comments(key)` reads every comment, oldest
+first, and `add_comment(key, body)` posts one, its body in the wiki
+markup the v2 API speaks; a refusal carries Jira's own reason:
+
+```rust
+# use sandogasa_jira::JiraClient;
+# async fn demo(client: JiraClient) -> Result<(), Box<dyn std::error::Error>> {
+let issue = client.issue("RHEL-12345").await?.ok_or("not visible")?;
+if issue.security_level().is_none() {
+    let said = client.comments(&issue.key).await?;
+    if !said.iter().any(|c| c.body.contains("rsync-3.5.0-2~proposed.el10")) {
+        client.add_comment(&issue.key, "Released as rsync-3.5.0-2~proposed.el10.").await?;
+    }
+}
+# Ok(())
+# }
+```
+
+Transitions can be added as callers need them.
 
 ## License
 

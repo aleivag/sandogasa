@@ -2,7 +2,7 @@
 
 use reqwest::Client;
 
-use crate::models::{CreatedIssue, FieldMeta, Issue, Myself, NewIssue, Version};
+use crate::models::{Comment, CreatedIssue, FieldMeta, Issue, Myself, NewIssue, Version};
 
 /// Minimal JIRA REST v2 client.
 ///
@@ -237,6 +237,46 @@ impl JiraClient {
         ))
     }
 
+    /// Every comment on the issue `key`, oldest first. Needs
+    /// credentials that may read the issue, as [`Self::issue`] does.
+    pub async fn comments(&self, key: &str) -> Result<Vec<Comment>, reqwest::Error> {
+        let items = self
+            .paged(&format!("issue/{key}/comment"), "comments")
+            .await?;
+        Ok(items
+            .into_iter()
+            .filter_map(|c| serde_json::from_value(c).ok())
+            .collect())
+    }
+
+    /// Comment `body` (wiki markup) on the issue `key`, answering the
+    /// comment as Jira stored it. A scoped token needs
+    /// `write:jira-work`. Jira's own complaint is kept in the error, as
+    /// [`Self::create_issue`] keeps it.
+    pub async fn add_comment(&self, key: &str, body: &str) -> Result<Comment, String> {
+        let resp = self
+            .auth(
+                self.client
+                    .post(self.url(&format!("issue/{key}/comment")))
+                    .json(&serde_json::json!({ "body": body })),
+            )
+            .send()
+            .await
+            .map_err(|e| format!("could not reach Jira: {e}"))?;
+        let status = resp.status();
+        if status.is_success() {
+            return resp
+                .json()
+                .await
+                .map_err(|e| format!("Jira took the comment but its answer did not parse: {e}"));
+        }
+        let body = resp.text().await.unwrap_or_default();
+        Err(format!(
+            "Jira refused the comment on {key} ({status}): {}",
+            jira_errors(&body)
+        ))
+    }
+
     /// Every item under `key` in a paginated answer (`startAt`,
     /// `maxResults`); the create metadata lists both issue types and
     /// fields this way. `values` is accepted too, as Jira names the
@@ -385,6 +425,83 @@ mod tests {
         body_json, header, method, path, query_param, query_param_is_missing,
     };
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn comments_are_read_across_pages() {
+        let server = MockServer::start().await;
+        let client = JiraClient::new(&server.uri());
+        let comment = |id: &str, body: &str| {
+            serde_json::json!({
+                "id": id,
+                "body": body,
+                "author": {"displayName": "Someone"},
+                "created": "2026-11-20T10:00:00.000+0000",
+            })
+        };
+        Mock::given(method("GET"))
+            .and(path("/rest/api/2/issue/RHEL-1/comment"))
+            .and(query_param("startAt", "0"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "startAt": 0, "maxResults": 2, "total": 3,
+                "comments": [comment("1", "first"), comment("2", "second")],
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/rest/api/2/issue/RHEL-1/comment"))
+            .and(query_param("startAt", "2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "startAt": 2, "maxResults": 2, "total": 3,
+                "comments": [{"id": "3", "body": "by a deleted account"}],
+            })))
+            .mount(&server)
+            .await;
+        let comments = client.comments("RHEL-1").await.unwrap();
+        let bodies: Vec<_> = comments.iter().map(|c| c.body.as_str()).collect();
+        assert_eq!(bodies, ["first", "second", "by a deleted account"]);
+        assert_eq!(comments[0].author.as_ref().unwrap().display_name, "Someone");
+        assert!(comments[2].author.is_none());
+    }
+
+    #[tokio::test]
+    async fn add_comment_posts_the_body() {
+        let server = MockServer::start().await;
+        let client = JiraClient::new(&server.uri())
+            .with_api_token("me@example.com".into(), "tok".into())
+            .unwrap();
+        Mock::given(method("POST"))
+            .and(path("/rest/api/2/issue/RHEL-1/comment"))
+            .and(header("authorization", "Basic bWVAZXhhbXBsZS5jb206dG9r"))
+            .and(body_json(serde_json::json!({"body": "Released."})))
+            .respond_with(
+                ResponseTemplate::new(201)
+                    .set_body_json(serde_json::json!({"id": "77", "body": "Released."})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let posted = client.add_comment("RHEL-1", "Released.").await.unwrap();
+        assert_eq!(posted.id, "77");
+    }
+
+    #[tokio::test]
+    async fn a_refused_comment_says_why() {
+        let server = MockServer::start().await;
+        let client = JiraClient::new(&server.uri());
+        Mock::given(method("POST"))
+            .and(path("/rest/api/2/issue/RHEL-1/comment"))
+            .respond_with(ResponseTemplate::new(403).set_body_json(serde_json::json!({
+                "errorMessages": ["You do not have permission to comment on this issue."],
+            })))
+            .mount(&server)
+            .await;
+        let err = client.add_comment("RHEL-1", "x").await.unwrap_err();
+        assert_eq!(
+            err,
+            "Jira refused the comment on RHEL-1 (403 Forbidden): \
+             You do not have permission to comment on this issue."
+        );
+    }
 
     #[test]
     fn new_trims_trailing_slashes() {

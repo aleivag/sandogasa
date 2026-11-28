@@ -496,6 +496,16 @@ Within a run the answer is remembered, so the checks do not each ask.
 This applies to every user of `NvdCache`: `fedora-cve-triage`,
 `cpu-sig-tracker` and `ebranch`.
 
+### sandogasa-jira: an issue's security level and its comments
+
+A caller could read an issue but not see whether it was restricted, nor
+read or add its comments. `Issue::security_level()` names the level
+restricting an issue (`IssueFields` gains `security`), and
+`JiraClient::comments` and `JiraClient::add_comment` read every
+comment and post one (`Comment`, `CommentAuthor`), for `cbspkg` and
+`cpu-sig-tracker` to say on a RHEL issue that a fix is released
+(#156). Nothing is removed or changed in signature. Refs #156.
+
 ### sandogasa-cli: block on an async client from synchronous code
 
 `block_on(future)`, with the `http` feature, runs an async client's
