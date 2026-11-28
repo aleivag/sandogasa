@@ -16,8 +16,10 @@ the plan, and `--dry-run` shows it. Once the promotion is confirmed,
 it is asked about on its own: Enter posts it to an open issue, and
 declines it for a resolved one, since a build can be released after
 its issue was rejected, or fixed by a newer CentOS Stream compose,
-when the comment would only mislead. A restricted
-issue (one with a security level) gets none, nor does one whose
+when the comment would only mislead. `--notes` or `--notes-file` adds
+context to the comment, such as why the build is released for an issue
+Jira has closed. A restricted issue (one with a security level) gets
+none, nor does one whose
 comments already name the build, or a run without a Jira token; it
 posts with the token the sandogasa tools share in the desktop keyring
 and their Atlassian email, which `cpu-sig-tracker config` sets, or
@@ -522,7 +524,8 @@ This applies to every user of `NvdCache`: `fedora-cve-triage`,
 
 New module `rhel_jira`, for `cbspkg` and `cpu-sig-tracker` (#156):
 the key from a Proposed Updates branch (`key_from_branch`), the
-comment announcing a released build (`comment`), and whether to post
+comment announcing a released build, with the person's notes if any
+(`comment`), and whether to post
 it (`plan` over what `look_up` read, then `post`), skipping a
 restricted issue, one whose comments already name the build, and a run
 without a Jira token. A resolved issue is planned with its state, and

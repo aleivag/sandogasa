@@ -1,6 +1,6 @@
 .ie \n(.g .ds Aq \(aq
 .el .ds Aq '
-.TH cbspkg 1 2026-11-20 "sandogasa 0.29.0" "Sandogasa Manual"
+.TH cbspkg 1 2026-11-28 "sandogasa 0.29.0" "Sandogasa Manual"
 .SH NAME
 cbspkg \- Package and build for CentOS SIGs in CBS, the way fedpkg does for Fedora
 .SH SYNOPSIS
@@ -163,7 +163,7 @@ Print help
 <\fIFILE\fR>
 The source files, replacing the ones `sources` lists; a file outside the checkout is copied into it
 .SS cbspkg promote
-\fBcbspkg promote\fR [\fB\-\-branch\fR] [\fB\-C\fR|\fB\-\-repo\fR] [\fB\-\-rhel\fR] [\fB\-\-variant\fR] [\fB\-\-to\fR] [\fB\-\-dry\-run\fR] [\fB\-\-explain\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fINVR\fR]
+\fBcbspkg promote\fR [\fB\-\-branch\fR] [\fB\-C\fR|\fB\-\-repo\fR] [\fB\-\-rhel\fR] [\fB\-\-variant\fR] [\fB\-\-to\fR] [\fB\-\-dry\-run\fR] [\fB\-\-notes\fR] [\fB\-\-notes\-file\fR] [\fB\-\-explain\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fINVR\fR]
 .PP
 Move a build to its collection\*(Aqs next stage (\-testing, then \-release, untagging it from \-testing)
 .TP
@@ -203,6 +203,12 @@ release
 .TP
 \fB\-\-dry\-run\fR
 Show each step and its command without running anything
+.TP
+\fB\-\-notes\fR \fI<TEXT>\fR
+Notes to add to the RHEL issue comment, inline
+.TP
+\fB\-\-notes\-file\fR \fI<PATH>\fR
+Read the notes to add to the RHEL issue comment from a file
 .SH OUTPUT
 .TP
 \fB\-\-explain\fR

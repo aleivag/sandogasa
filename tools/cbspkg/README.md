@@ -252,7 +252,8 @@ patches), use `upload-sources` instead.
 
 ```sh
 cbspkg promote [NVR] [-C DIR] [--branch BRANCH] [--variant VARIANT]… \
-    [--rhel VARIANT]… [--to testing|release] [--explain] [--dry-run]
+    [--rhel VARIANT]… [--to testing|release] [--explain] [--dry-run] \
+    [--notes TEXT | --notes-file PATH]
 ```
 
 Moves a build to its collection's next stage: from `-candidate` to
@@ -379,9 +380,13 @@ tracking issue. The issue is read before the confirmation, and once
 the promotion is confirmed, the comment is asked about on its own:
 Enter posts it to an open issue, and declines it for a resolved one
 (rejected, or fixed by a newer CentOS Stream compose), whose state the
-plan shows. The issue gets no comment, and no question, when it is
-restricted (it has a security level, as an embargoed
-security issue does), when a comment there already names the build,
+plan shows. `--notes` or `--notes-file` adds context to the comment,
+after the line announcing the build, in Jira's wiki markup, such as why
+the build is released for an issue Jira has closed. `cbspkg promote`
+stops with an error, before changing anything, when the notes are given
+on a branch named for no RHEL issue, or for a promotion to `-testing`.
+The issue gets no comment, and no question, when it is restricted (it
+has a security level, as an embargoed security issue does), when a comment there already names the build,
 whoever wrote it, or without a Jira token. The token is the one the
 sandogasa tools share in the desktop keyring, which `cpu-sig-tracker
 config` sets, with the Atlassian email they share; `JIRA_TOKEN` and

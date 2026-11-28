@@ -44,17 +44,24 @@ fn comments(notices: &[Notice], postable: bool, color: bool) -> String {
 }
 
 /// The RHEL Jira comments a release will post, each under a bold line
-/// naming the issue, or in yellow why an issue gets none.
+/// naming the issue, asked about once the promotion is confirmed, or in
+/// yellow why an issue gets none.
 pub fn jira(plans: &[rhel_jira::Plan], color: bool) -> String {
     plans
         .iter()
         .map(|p| {
             let text = p.describe(crate::config::JIRA_SET_UP);
             match p {
-                rhel_jira::Plan::Post { .. } => match text.split_once('\n') {
-                    Some((first, rest)) => format!("{}{rest}", heading(first, color)),
-                    None => heading(&text, color),
-                },
+                rhel_jira::Plan::Post { .. } => {
+                    let text = match text.strip_prefix("Comment on ") {
+                        Some(rest) => format!("Then, asked separately, comment on {rest}"),
+                        None => text,
+                    };
+                    match text.split_once('\n') {
+                        Some((first, rest)) => format!("{}\n{rest}", paint(first, BOLD, color)),
+                        None => heading(&text, color),
+                    }
+                }
                 _ => format!("{}\n", paint(text.trim_end(), YELLOW, color)),
             }
         })
@@ -183,13 +190,15 @@ mod tests {
         assert_eq!(
             promote(&steps, &[], None, &[], &plans, &[], true, false),
             "Promote rsync-3.2.7-5~proposed.el10 to -release:\n\
-             Comment on RHEL-1 (https://redhat.atlassian.net/browse/RHEL-1):\n    \
+             Then, asked separately, comment on RHEL-1 (https://redhat.atlassian.net/browse/RHEL-1):\n    \
              Released.\n\
              No comment on RHEL-2: Jira shows no such issue to this account.\n"
         );
         let colored = jira(&plans, true);
         assert!(
-            colored.starts_with(&format!("{BOLD}Comment on RHEL-1 (")),
+            colored.starts_with(&format!(
+                "{BOLD}Then, asked separately, comment on RHEL-1 ("
+            )),
             "{colored}"
         );
         assert!(

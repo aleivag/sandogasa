@@ -145,17 +145,29 @@ pub fn key_from_branch(branch: &str) -> Option<&str> {
 }
 
 /// The comment announcing `nvr`, released for `release` (`c10s`), in
-/// the wiki markup Jira's v2 API takes: the build, how to install it,
-/// and where the SIG tracks it, when there is a tracking issue.
-pub fn comment(nvr: &str, release: &str, package: &str, tracking_url: Option<&str>) -> String {
+/// the wiki markup Jira's v2 API takes: the build, the person's own
+/// `notes` when there are any (posted as they are, so in wiki markup
+/// too), how to install it, and where the SIG tracks it, when there is
+/// a tracking issue.
+pub fn comment(
+    nvr: &str,
+    release: &str,
+    package: &str,
+    tracking_url: Option<&str>,
+    notes: Option<&str>,
+) -> String {
     let stream = release.trim_start_matches('c').trim_end_matches('s');
     let tracked = match tracking_url {
         Some(url) => format!("The SIG tracks the update in [its tracking issue|{url}]; more"),
         None => "More".to_string(),
     };
+    let notes = match notes.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => format!("\n\n{n}\n\n"),
+        None => " ".to_string(),
+    };
     format!(
         "The CentOS Proposed Updates SIG has released {nvr} for CentOS Stream {stream}, \
-         with the fix for this issue. To install it:\n\n\
+         with the fix for this issue.{notes}To install it:\n\n\
          {{noformat}}\n\
          sudo dnf install centos-release-proposed_updates\n\
          sudo dnf upgrade {package}\n\
@@ -314,7 +326,7 @@ mod tests {
     fn the_comment_says_how_to_install_and_where_it_is_tracked() {
         let url = "https://gitlab.com/CentOS/proposed_updates/rpms/rsync/-/work_items/1";
         assert_eq!(
-            comment(NVR, "c10s", "rsync", Some(url)),
+            comment(NVR, "c10s", "rsync", Some(url), None),
             "The CentOS Proposed Updates SIG has released rsync-3.5.0-2~proposed.el10 for \
              CentOS Stream 10, with the fix for this issue. To install it:\n\n\
              {noformat}\n\
@@ -326,11 +338,36 @@ mod tests {
              including enabling CRB, at \
              https://sigs.centos.org/proposed_updates/content/repositories/\n"
         );
-        let untracked = comment("rsync-3.5.0-2~proposed.el9", "c9s", "rsync", None);
+        let untracked = comment("rsync-3.5.0-2~proposed.el9", "c9s", "rsync", None, None);
         assert!(untracked.contains("for CentOS Stream 9, "), "{untracked}");
         assert!(
             untracked.contains("\n\nMore about the repository"),
             "{untracked}"
+        );
+    }
+
+    #[test]
+    fn the_persons_notes_come_after_the_announcement() {
+        let noted = comment(
+            NVR,
+            "c10s",
+            "rsync",
+            None,
+            Some("  The fix is not in CentOS Stream yet.\n"),
+        );
+        assert!(
+            noted.starts_with(
+                "The CentOS Proposed Updates SIG has released rsync-3.5.0-2~proposed.el10 for \
+                 CentOS Stream 10, with the fix for this issue.\n\n\
+                 The fix is not in CentOS Stream yet.\n\n\
+                 To install it:\n\n{noformat}\n"
+            ),
+            "{noted}"
+        );
+        // Blank notes are none.
+        assert_eq!(
+            comment(NVR, "c10s", "rsync", None, Some(" \n")),
+            comment(NVR, "c10s", "rsync", None, None)
         );
     }
 

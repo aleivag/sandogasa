@@ -31,6 +31,12 @@ use sandogasa_cli::explain::Ui;
 use crate::add_pkg::resolve;
 
 #[derive(clap::Args)]
+// The shared notes flags, worded for where the notes go here.
+#[command(
+    mut_arg("notes", |a| a.help("Notes to add to the RHEL issue comment, inline")),
+    mut_arg("notes_file", |a| a
+        .help("Read the notes to add to the RHEL issue comment from a file"))
+)]
 pub struct PromoteArgs {
     /// The build to promote (default: the package's newest in each of
     /// the branch's collections)
@@ -57,6 +63,9 @@ pub struct PromoteArgs {
     /// Show each step and its command without running anything
     #[arg(long, help_heading = "Writing")]
     pub dry_run: bool,
+
+    #[command(flatten, next_help_heading = "Writing")]
+    pub notes: sandogasa_cli::NotesArgs,
 
     /// Narrate each step and show its command, pausing before each
     #[arg(long, help_heading = "Output")]
@@ -124,6 +133,8 @@ fn run_inner(args: &PromoteArgs) -> Result<(), Box<dyn std::error::Error>> {
         dry_run: args.dry_run,
         quiet: false,
     };
+    // A mistyped notes file fails before anything is read.
+    let notes = args.notes.read()?;
     let repo = args.repo.clone().unwrap_or_else(|| PathBuf::from("."));
     let mut tools = vec![("koji", "sudo dnf install koji", Some("--help"))];
     if !args.dry_run {
@@ -131,6 +142,16 @@ fn run_inner(args: &PromoteArgs) -> Result<(), Box<dyn std::error::Error>> {
     }
     sandogasa_cli::require_tools(&tools)?;
     let mut checkout = resolve(&repo, args.branch.as_deref(), None, Some(&args.variants))?;
+    if notes.is_some()
+        && (checkout.sig != Sig::ProposedUpdates
+            || rhel_jira::key_from_branch(&checkout.branch).is_none())
+    {
+        return Err(format!(
+            "--notes go into the RHEL issue comment, and {} is named for no RHEL issue",
+            checkout.branch
+        )
+        .into());
+    }
     // A build named outright is looked for in the RHEL collections too:
     // the branch builds for them only when asked (--rhel), but a RHEL
     // build named is the one to promote, wherever it is.
@@ -294,7 +315,17 @@ fn run_inner(args: &PromoteArgs) -> Result<(), Box<dyn std::error::Error>> {
     // And what the RHEL issue the branch is for will be told of a
     // release, read from Jira so a restricted issue, or one already
     // told, is known before anything is confirmed.
-    let drafts = jira_drafts(checkout.sig, &checkout.branch, package, &steps, &notices);
+    let drafts = jira_drafts(
+        checkout.sig,
+        &checkout.branch,
+        package,
+        &steps,
+        &notices,
+        notes.as_deref(),
+    );
+    if notes.is_some() && drafts.is_empty() {
+        return Err("--notes go into the RHEL issue comment, and only a release makes one".into());
+    }
     // Only a release that will comment reads the keyring for it, so a
     // locked one is not asked to open for nothing.
     let (jira_email, jira_token) = if drafts.is_empty() {
@@ -933,13 +964,14 @@ fn untag_superseded(
 /// The RHEL issue comments the promotion calls for, as `(key, nvr,
 /// body)`: one per build going to `-release` on a Proposed Updates
 /// branch named for a RHEL issue, linking the tracking issue its
-/// notice is for, when there is one.
+/// notice is for, when there is one, and carrying the person's `notes`.
 fn jira_drafts(
     sig: Sig,
     branch: &str,
     package: &str,
     steps: &[(String, Stage, Vec<TagChange>)],
     notices: &[Notice],
+    notes: Option<&str>,
 ) -> Vec<(String, String, String)> {
     let (Sig::ProposedUpdates, Some(key), Some(release)) = (
         sig,
@@ -959,7 +991,7 @@ fn jira_drafts(
             (
                 key.to_string(),
                 nvr.clone(),
-                rhel_jira::comment(nvr, release, package, tracking),
+                rhel_jira::comment(nvr, release, package, tracking, notes),
             )
         })
         .collect()
@@ -1074,6 +1106,7 @@ mod tests {
             to: None,
             dry_run: false,
             explain: false,
+            notes: Default::default(),
         };
         let one = [step("r-1-1.hs.el10", "hyperscale10s-packages-main-testing")];
         let (what, command, by_hand) = release_next(&args, &one).unwrap();
@@ -1145,24 +1178,41 @@ mod tests {
             ),
         ];
         let notices = [notice_for(NVR, url)];
-        let drafts = jira_drafts(Sig::ProposedUpdates, PU_BRANCH, "rsync", &steps, &notices);
+        let drafts = jira_drafts(
+            Sig::ProposedUpdates,
+            PU_BRANCH,
+            "rsync",
+            &steps,
+            &notices,
+            None,
+        );
         assert_eq!(
             drafts,
             [(
                 "RHEL-306261".to_string(),
                 NVR.to_string(),
-                rhel_jira::comment(NVR, "c10s", "rsync", Some(url)),
+                rhel_jira::comment(NVR, "c10s", "rsync", Some(url), None),
             )]
         );
         // No tracking issue found: the comment goes without its link.
-        let drafts = jira_drafts(Sig::ProposedUpdates, PU_BRANCH, "rsync", &steps, &[]);
-        assert_eq!(drafts[0].2, rhel_jira::comment(NVR, "c10s", "rsync", None));
+        let drafts = jira_drafts(
+            Sig::ProposedUpdates,
+            PU_BRANCH,
+            "rsync",
+            &steps,
+            &[],
+            Some("Context."),
+        );
+        assert_eq!(
+            drafts[0].2,
+            rhel_jira::comment(NVR, "c10s", "rsync", None, Some("Context."))
+        );
         // A branch for a CVE, and Hyperscale's, are for no RHEL issue.
         for (sig, branch) in [
             (Sig::ProposedUpdates, "c10s-proposed-CVE-2026-1234"),
             (Sig::Hyperscale, "c10s-hs"),
         ] {
-            assert!(jira_drafts(sig, branch, "rsync", &steps, &notices).is_empty());
+            assert!(jira_drafts(sig, branch, "rsync", &steps, &notices, None).is_empty());
         }
     }
 
@@ -1661,7 +1711,15 @@ mod tests {
             to,
             dry_run: true,
             explain: false,
+            notes: Default::default(),
         }
+    }
+
+    /// [`dry_run`], with `notes` for the RHEL issue comment.
+    fn noted(args: PromoteArgs, notes: &str) -> PromoteArgs {
+        let mut args = args;
+        args.notes.notes = Some(notes.to_string());
+        args
     }
 
     /// koji, with the newest build in -candidate in `tags`.
@@ -1835,6 +1893,14 @@ mod tests {
             ],
         );
         run_inner(&dry_run(Some(NVR), Some(To::Release), &f)).unwrap();
+        // A release on a RHEL branch takes notes for the comment.
+        run_inner(&noted(
+            dry_run(Some(NVR), Some(To::Release), &f),
+            "Context.",
+        ))
+        .unwrap();
+        let blank = run_inner(&noted(dry_run(Some(NVR), Some(To::Release), &f), " "));
+        assert_eq!(blank.unwrap_err().to_string(), "the notes are empty");
     }
 
     #[test]
@@ -1845,6 +1911,9 @@ mod tests {
         let args = dry_run(None, None, &f);
         run_inner(&args).unwrap();
         assert_eq!(run(&args), ExitCode::SUCCESS);
+        // Going to -testing makes no RHEL issue comment to add notes to.
+        let err = run_inner(&noted(args, "Context.")).unwrap_err().to_string();
+        assert!(err.contains("only a release makes one"), "{err}");
     }
 
     #[test]
@@ -1915,6 +1984,14 @@ mod tests {
             ],
         );
         run_inner(&dry_run(Some("perf-6.1-1.hs.el9"), None, &f)).unwrap();
+        // A Hyperscale branch has no RHEL issue to add notes for.
+        let err = run_inner(&noted(dry_run(Some("perf-6.1-1.hs.el9"), None, &f), "x"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("c9s-hs+fb is named for no RHEL issue"),
+            "{err}"
+        );
         // In none of them: an error naming each, not a silent success.
         f.fake("koji", &[("--help", ""), ("list-tags", "")]);
         let err = run_inner(&dry_run(Some("perf-6.1-1.hs.el9"), None, &f))
