@@ -25,15 +25,18 @@ pub fn logged_in() -> bool {
     credentials().1.is_some()
 }
 
-/// The email and token [`client`] logs in with: the environment's,
-/// else the config's email (or the one the sandogasa tools share, #259)
-/// with the keyring's token (#79) or the file's, else none.
+/// The email and token [`client`] logs in with, as `cbspkg` reads
+/// them: `JIRA_EMAIL`, else the config's email (or the one the
+/// sandogasa tools share, #259); `JIRA_TOKEN`, else the keyring's token
+/// for that email (#79), else the file's. An empty variable counts as
+/// unset.
 fn credentials() -> (Option<String>, Option<String>) {
-    if let Ok(t) = std::env::var("JIRA_TOKEN") {
-        return (std::env::var("JIRA_EMAIL").ok(), Some(t));
-    }
+    let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
     let jira = crate::config::load().ok().and_then(|c| c.jira);
-    let email = crate::config::jira_email(jira.as_ref());
+    let email = env("JIRA_EMAIL").or_else(|| crate::config::jira_email(jira.as_ref()));
+    if let Some(token) = env("JIRA_TOKEN") {
+        return (email, Some(token));
+    }
     if jira.is_none() && email.is_none() {
         return (None, None);
     }
@@ -46,46 +49,22 @@ fn credentials() -> (Option<String>, Option<String>) {
     (email, token)
 }
 
-/// A token with the account's email is an Atlassian Cloud API token:
-/// basic auth, through Atlassian's gateway for the site (the only
-/// place a scoped token works), whose tenant id is looked up once per
-/// run. A token alone is a self-hosted personal access token, a
-/// bearer against the site; none is anonymous, against the site.
+/// A client for [`crate::utils::jira_base`] logged in with `email` and
+/// `token`, the way [`sandogasa_jira::JiraClient::for_site`] does: an
+/// Atlassian Cloud token through the site's gateway, a self-hosted
+/// token as a bearer, or anonymously.
 pub async fn with_credentials(
     email: Option<String>,
     token: Option<String>,
 ) -> Result<sandogasa_jira::JiraClient, String> {
-    let site = crate::utils::jira_base();
-    Ok(match (email, token) {
-        (Some(e), Some(t)) => {
-            sandogasa_jira::JiraClient::new(&gateway_for(&site).await?).with_api_token(e, t)?
-        }
-        (None, Some(t)) => sandogasa_jira::JiraClient::new(&site).with_api_key(t)?,
-        (_, None) => sandogasa_jira::JiraClient::new(&site),
-    })
-}
-
-/// The gateway base URL for `site`, from its tenant id, remembered
-/// for the run so a `status` over many issues asks once.
-async fn gateway_for(site: &str) -> Result<String, String> {
-    static GATEWAY: tokio::sync::OnceCell<String> = tokio::sync::OnceCell::const_new();
-    GATEWAY
-        .get_or_try_init(|| async {
-            sandogasa_jira::cloud_id(site)
-                .await
-                .map(|id| sandogasa_jira::gateway_url(&id))
-                .map_err(|e| format!("cannot read {site}'s tenant id: {e}"))
-        })
-        .await
-        .cloned()
+    sandogasa_jira::JiraClient::for_site(&crate::utils::jira_base(), email, token).await
 }
 
 /// Who the credentials belong to, blocking on the shared runtime;
 /// `Err` carries the failure rendered for a message, with a 401
 /// named as a rejected token.
 pub fn whoami(email: Option<String>, token: String) -> Result<sandogasa_jira::Myself, String> {
-    let runtime = runtime()?;
-    runtime.block_on(async {
+    sandogasa_cli::block_on(async {
         with_credentials(email, Some(token))
             .await?
             .myself()
@@ -99,6 +78,7 @@ pub fn whoami(email: Option<String>, token: String) -> Result<sandogasa_jira::My
                 }
             })
     })
+    .and_then(|r| r)
 }
 
 /// Why a [`fetch`] failed, with the underlying error rendered to
@@ -110,18 +90,6 @@ pub enum FetchError {
     Lookup(String),
 }
 
-/// Process-wide tokio runtime for the blocking JIRA lookups.
-/// Built on first use so a `status` run over many issues pays
-/// for one runtime, not one per issue.
-pub(crate) fn runtime() -> Result<&'static tokio::runtime::Runtime, String> {
-    static RUNTIME: std::sync::OnceLock<Result<tokio::runtime::Runtime, String>> =
-        std::sync::OnceLock::new();
-    RUNTIME
-        .get_or_init(|| tokio::runtime::Runtime::new().map_err(|e| e.to_string()))
-        .as_ref()
-        .map_err(|e| e.clone())
-}
-
 /// Fetch a JIRA issue by key, blocking on the shared runtime.
 /// `Ok(None)` means JIRA answered but the issue is not visible
 /// (private or missing).
@@ -129,15 +97,16 @@ pub fn fetch(key: &str, verbose: bool) -> Result<Option<sandogasa_jira::Issue>, 
     if verbose {
         eprintln!("[cpu-sig-tracker] fetching JIRA {key}");
     }
-    let runtime = runtime().map_err(FetchError::Runtime)?;
-    runtime.block_on(async {
-        client()
-            .await
-            .map_err(FetchError::Lookup)?
-            .issue(key)
-            .await
-            .map_err(|e| FetchError::Lookup(e.to_string()))
-    })
+    sandogasa_cli::runtime::runtime()
+        .map_err(FetchError::Runtime)?
+        .block_on(async {
+            client()
+                .await
+                .map_err(FetchError::Lookup)?
+                .issue(key)
+                .await
+                .map_err(|e| FetchError::Lookup(e.to_string()))
+        })
 }
 
 /// Warn-and-continue variant of [`fetch`]: prints a warning on
@@ -531,5 +500,120 @@ mod tests {
             checked(Check::Skipped("JIRA RHEL-2 not visible".into()), None, None),
         ]);
         assert!(matches!(unread.check, Check::Skipped(_)));
+    }
+
+    /// The login, as `cbspkg` reads it: the shared email with the
+    /// keyring's token, each overridden by its variable, an empty one
+    /// counting as unset.
+    #[test]
+    #[serial_test::serial]
+    fn the_login_is_the_shared_one_each_part_overridden_by_its_variable() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvGuard::new(&[
+            ("XDG_CONFIG_HOME", &dir.path().to_string_lossy()),
+            ("CPU_SIG_TRACKER_JIRA_BASE", "https://jira.login.test"),
+            ("JIRA_TOKEN", ""),
+            ("JIRA_EMAIL", ""),
+        ]);
+        assert_eq!(credentials(), (None, None));
+        assert!(!logged_in());
+        std::fs::create_dir_all(dir.path().join("sandogasa")).unwrap();
+        std::fs::write(
+            dir.path().join("sandogasa/config.toml"),
+            "[jira.\"jira.login.test\"]\nemail = \"me@example.com\"\n",
+        )
+        .unwrap();
+        let entry = crate::secrets::jira(Some("me@example.com"));
+        crate::secrets::keyring()
+            .store(&entry, "in-keyring")
+            .unwrap();
+        // Cleared however the test ends, so no later test logs in.
+        struct Cleared(sandogasa_config::secret::SecretRef);
+        impl Drop for Cleared {
+            fn drop(&mut self) {
+                let _ = crate::secrets::keyring().clear(&self.0);
+            }
+        }
+        let _cleared = Cleared(entry.clone());
+        assert_eq!(
+            credentials(),
+            (Some("me@example.com".into()), Some("in-keyring".into()))
+        );
+        {
+            // A token alone keeps the shared email.
+            let _token = crate::test_support::EnvGuard::new(&[("JIRA_TOKEN", "in-env")]);
+            assert_eq!(
+                credentials(),
+                (Some("me@example.com".into()), Some("in-env".into()))
+            );
+        }
+        let _email = crate::test_support::EnvGuard::new(&[("JIRA_EMAIL", "ci@example.com")]);
+        assert_eq!(credentials().0.as_deref(), Some("ci@example.com"));
+    }
+
+    /// Against a Jira that knows the token: who it is, an issue that is
+    /// not there, one that fails, and a token it refuses.
+    #[test]
+    #[serial_test::serial]
+    fn lookups_against_jira_say_what_went_wrong() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(async {
+            Mock::given(method("GET"))
+                .and(path("/rest/api/2/myself"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({"displayName": "Me"})),
+                )
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/rest/api/2/issue/RHEL-404"))
+                .respond_with(ResponseTemplate::new(404))
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/rest/api/2/issue/RHEL-500"))
+                .respond_with(ResponseTemplate::new(500))
+                .mount(&server)
+                .await;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvGuard::new(&[
+            ("XDG_CONFIG_HOME", &dir.path().to_string_lossy()),
+            ("CPU_SIG_TRACKER_JIRA_BASE", &server.uri()),
+            ("JIRA_TOKEN", "pat"),
+            ("JIRA_EMAIL", ""),
+        ]);
+        assert_eq!(whoami(None, "pat".into()).unwrap().display_name, "Me");
+        assert!(fetch_or_warn("RHEL-404", true).is_none());
+        assert!(fetch_or_warn("RHEL-500", false).is_none());
+        let skipped = |c: JiraCheck| match c.check {
+            Check::Skipped(d) => d,
+            _ => panic!("expected a skip"),
+        };
+        assert_eq!(
+            skipped(check_resolved(None, false)),
+            "no JIRA key found in issue body"
+        );
+        assert_eq!(
+            skipped(check_resolved(Some("RHEL-404"), false)),
+            "JIRA RHEL-404 not visible"
+        );
+        assert!(skipped(check_resolved(Some("RHEL-500"), false)).contains("RHEL-500 fetch failed"));
+
+        // A refused token is named as one.
+        rt.block_on(async {
+            server.reset().await;
+            Mock::given(method("GET"))
+                .and(path("/rest/api/2/myself"))
+                .respond_with(ResponseTemplate::new(401))
+                .mount(&server)
+                .await;
+        });
+        let err = whoami(None, "pat".into()).unwrap_err();
+        assert!(err.contains("rejected the credentials (401"), "{err}");
     }
 }

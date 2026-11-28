@@ -322,7 +322,7 @@ fn gather(verbose: bool) -> Result<Vec<Section>, Box<dyn std::error::Error>> {
         .collect();
     let releases = release_order(&labeled);
 
-    let runtime = crate::jira::runtime()?;
+    let runtime = sandogasa_cli::runtime::runtime()?;
     let jira = sandogasa_jira::JiraClient::new(&jira_base());
     let http = reqwest::Client::builder()
         .user_agent(concat!(

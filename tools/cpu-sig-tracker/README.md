@@ -455,6 +455,17 @@ for the next person:
   is announced as released only. On the tracking issue, `cbspkg`'s
   comment on the build reaching that stage counts as the announcement,
   whoever posted it. Independent of the action.
+- **Jira** — a build announced as released is also announced on each
+  RHEL issue the tracking issue names, in Red Hat's Jira, where RHEL
+  users follow it, as `cbspkg promote` does: the build, how to install
+  it from the SIG's repository, and the tracking issue. Each issue is
+  read first, and gets no comment when it is restricted (it has a
+  security level), when a comment there already names the build,
+  whoever wrote it, or without a Jira token; the report says which.
+  The comment is shown in full before it is offered, and with
+  `--dry-run`. A resolved issue (rejected, or fixed by a newer CentOS
+  Stream compose) is offered with no as the default, and its state in
+  the question. A failure posting is a warning.
 - **ping** — the MR merges cleanly, the SIG build is current, and the
   MR has been quiet for `--days` (default 14). A note on the MR asks
   the maintainer what blocks review and names the tracking issue.
@@ -489,8 +500,8 @@ line, so a greeting on its first line does not stand for it. Every
 note carries a hidden `<!-- cpu-sig-tracker: … -->` marker naming the
 build, stage or revision it is about, which is how later runs
 recognize it. "Us" is the token's login, from `GET /api/v4/user`. A
-comment on the RHEL Jira issue, for its watchers, is the
-announcement's third channel once the Jira crate can write.
+Jira comment carries no marker; a later run finds the build named in
+the issue's comments instead.
 
 ### `retire`
 

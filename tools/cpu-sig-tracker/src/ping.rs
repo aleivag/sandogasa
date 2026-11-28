@@ -18,6 +18,12 @@
 //!   and no note has named it at that stage: a "for those watching"
 //!   note gives the NVR and how to get it, on the MR and on the
 //!   tracking issue, once per build and stage.
+//! - **Jira** — a SIG build announced as released is also announced
+//!   on each RHEL issue the tracking issue names, in Red Hat's Jira,
+//!   where RHEL users follow it (#156), through
+//!   `sandogasa_cbs::rhel_jira`, as `cbspkg promote` does: once per
+//!   build, whoever said it, never on a restricted issue, and not by
+//!   default on a resolved one.
 //! - **ping** — the MR merges cleanly, the SIG build is current, and
 //!   nobody has touched the MR for the window: a note asks the
 //!   maintainer what blocks review, and again after `--reping-days`
@@ -48,7 +54,7 @@
 use std::process::ExitCode;
 
 use chrono::{DateTime, Utc};
-use sandogasa_cbs::Stage;
+use sandogasa_cbs::{Stage, rhel_jira};
 
 use crate::gitlab::{self, Note};
 use crate::status::{
@@ -119,7 +125,7 @@ pub struct PingArgs {
 
     /// Take the default answer at every prompt without asking, for
     /// an unattended run: post each note unless the SIG owes a reply
-    /// on that change
+    /// on that change, or it comments on a resolved RHEL issue
     #[arg(short = 'y', long, help_heading = "Writing")]
     pub yes: bool,
 
@@ -237,6 +243,11 @@ pub struct Assessment {
     /// Builds to announce, and where.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub announce: Vec<Announce>,
+    /// The `-release` build the change's RHEL issues may be told of:
+    /// one this run would announce, if it had not been yet. Whether an
+    /// issue is told depends on what Jira shows of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jira_release: Option<String>,
     /// When the MR last saw any activity, ours included.
     pub last_activity: DateTime<Utc>,
     pub quiet_days: i64,
@@ -278,6 +289,22 @@ pub struct Row {
     /// Notes this run would post, until [`post`] decides.
     #[serde(skip)]
     pub pending: Vec<Pending>,
+    /// The RHEL issues that get no comment on the released build, and
+    /// why.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub jira_skipped: Vec<JiraSkip>,
+}
+
+/// A RHEL issue left without a comment on the released build.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct JiraSkip {
+    pub key: String,
+    /// In a few words: `restricted (…)`, `already names the build`,
+    /// `no Jira token`, …
+    pub reason: String,
+    /// For the hint on setting one up, given once for the report.
+    #[serde(skip)]
+    pub no_token: bool,
 }
 
 /// A note to post, where, and the `what@where` tag it is reported as.
@@ -290,14 +317,35 @@ pub struct Pending {
     pub describe: String,
     pub target: Target,
     pub body: String,
+    /// What Enter answers when asked, and what `-y` takes.
+    pub default: bool,
+    /// Why the default is no, for the question: a reply owed upstream,
+    /// a resolved RHEL issue.
+    pub caveat: Option<String>,
 }
 
 /// Where a note goes.
 #[derive(Debug, Clone)]
 pub enum Target {
-    Mr { project: String, iid: u64 },
-    Issue { project: String, iid: u64 },
+    Mr {
+        project: String,
+        iid: u64,
+    },
+    Issue {
+        project: String,
+        iid: u64,
+    },
+    /// A RHEL issue in Jira; `preview` is the comment as a person
+    /// reads it before it is posted.
+    Jira {
+        key: String,
+        preview: String,
+    },
 }
+
+/// The command that sets up the Jira token, for the hint on a missing
+/// one.
+const JIRA_SET_UP: &str = "cpu-sig-tracker config";
 
 fn author(n: &Note) -> &str {
     n.author.as_ref().map_or("", |a| a.username.as_str())
@@ -421,10 +469,12 @@ pub fn assess(f: &Facts<'_>, me: &str, now: DateTime<Utc>, w: Windows) -> Assess
     // A build is announced at each stage it reaches, once; the same
     // NVR in both tags is announced as released only.
     let mut announce = Vec::new();
+    let mut jira_release = None;
     if matches!(f.mr_state, "opened" | "none") && !build_behind && !landed {
         // A -release build a -testing one replaces is behind stock:
         // not news.
         let release = f.release_nvr.filter(|_| fix_in_testing.is_none());
+        jira_release = release.map(str::to_string);
         let stages = [(release, Stage::Release), (f.testing_nvr, Stage::Testing)];
         for (nvr, cbs_stage) in stages {
             let Some(nvr) = nvr else { continue };
@@ -461,6 +511,7 @@ pub fn assess(f: &Facts<'_>, me: &str, now: DateTime<Utc>, w: Windows) -> Assess
         tell_issue_behind,
         fix_in_testing,
         announce,
+        jira_release,
         last_activity,
         quiet_days,
         pinged_at,
@@ -651,6 +702,8 @@ fn scan(args: &PingArgs) -> Result<Vec<Row>, Box<dyn std::error::Error>> {
         reping: args.reping_days,
     };
     let mut rows = Vec::new();
+    // The RHEL issues to read, for every row at once after the scan.
+    let mut jira_jobs: Vec<JiraJob> = Vec::new();
     for release in &releases {
         if args.verbose {
             eprintln!("[ping] fetching open tracking issues for {release}");
@@ -740,6 +793,10 @@ fn scan(args: &PingArgs) -> Result<Vec<Row>, Box<dyn std::error::Error>> {
                 landed_evidence: landed_evidence.as_deref(),
             };
             let assessment = assess(&facts, &me, now, windows);
+            // Notes on GitLab wait for a reply the SIG owes there.
+            let default = default_answer(assessment.action);
+            let caveat =
+                (!default).then(|| "the SIG owes a reply on this change first".to_string());
             let on_mr = |tag: &str, what: &str, body: String| Pending {
                 tag: tag.to_string(),
                 describe: format!("{what} on the MR"),
@@ -748,6 +805,8 @@ fn scan(args: &PingArgs) -> Result<Vec<Row>, Box<dyn std::error::Error>> {
                     iid,
                 },
                 body,
+                default,
+                caveat: caveat.clone(),
             };
             let on_issue = |tag: &str, what: &str, body: String| Pending {
                 tag: tag.to_string(),
@@ -757,6 +816,8 @@ fn scan(args: &PingArgs) -> Result<Vec<Row>, Box<dyn std::error::Error>> {
                     iid: issue.iid,
                 },
                 body,
+                default,
+                caveat: caveat.clone(),
             };
             let mut pending = Vec::new();
             for a in &assessment.announce {
@@ -775,6 +836,22 @@ fn scan(args: &PingArgs) -> Result<Vec<Row>, Box<dyn std::error::Error>> {
                         &what,
                         text,
                     ));
+                }
+            }
+            if let Some(nvr) = &assessment.jira_release {
+                for key in crate::utils::parse_jira_keys_from_body(&body) {
+                    jira_jobs.push(JiraJob {
+                        row: rows.len(),
+                        key,
+                        nvr: nvr.clone(),
+                        body: rhel_jira::comment(
+                            nvr,
+                            release,
+                            &package,
+                            Some(&issue.web_url),
+                            None,
+                        ),
+                    });
                 }
             }
             match assessment.action {
@@ -833,11 +910,103 @@ fn scan(args: &PingArgs) -> Result<Vec<Row>, Box<dyn std::error::Error>> {
                 assessment,
                 posted: Vec::new(),
                 pending,
+                jira_skipped: Vec::new(),
             });
         }
     }
+    plan_jira(&mut rows, jira_jobs, args.verbose);
     rows.sort_by(|a, b| (&a.release, &a.package).cmp(&(&b.release, &b.package)));
     Ok(rows)
+}
+
+/// A RHEL issue to read for a row's released build, and the comment
+/// it would get.
+struct JiraJob {
+    /// The row's index in the scan's rows.
+    row: usize,
+    key: String,
+    nvr: String,
+    body: String,
+}
+
+/// How many RHEL issues are read from Jira at once.
+const JIRA_JOBS: usize = 4;
+
+/// Read every job's RHEL issue and its comments, a few at a time on one
+/// client, and give each row the comments to offer and why each other
+/// issue gets none. Without a token to post with, nothing is read:
+/// every issue gets none, for that reason.
+fn plan_jira(rows: &mut [Row], jobs: Vec<JiraJob>, verbose: bool) {
+    if jobs.is_empty() {
+        return;
+    }
+    let can_post = crate::jira::logged_in();
+    let found: Vec<Result<Option<_>, String>> = if !can_post {
+        jobs.iter().map(|_| Ok(None)).collect()
+    } else {
+        if verbose {
+            let keys: Vec<&str> = jobs.iter().map(|j| j.key.as_str()).collect();
+            eprintln!(
+                "[ping] reading {} and their comments in Jira",
+                keys.join(", ")
+            );
+        }
+        let keys: Vec<String> = jobs.iter().map(|j| j.key.clone()).collect();
+        sandogasa_cli::block_on(read_jira(keys))
+            .unwrap_or_else(|e| jobs.iter().map(|_| Err(e.clone())).collect())
+    };
+    for (job, found) in jobs.into_iter().zip(found) {
+        let plan = rhel_jira::plan(&job.key, &job.nvr, job.body.clone(), found, can_post);
+        let preview = plan.describe(JIRA_SET_UP);
+        let row = &mut rows[job.row];
+        match &plan {
+            rhel_jira::Plan::Post { closed, .. } => row.pending.push(Pending {
+                tag: format!("announce release@{}", job.key),
+                describe: format!("the release announcement of {} on {}", job.nvr, job.key),
+                target: Target::Jira {
+                    key: job.key.clone(),
+                    preview,
+                },
+                body: job.body,
+                default: plan.suggested(),
+                caveat: closed.as_ref().map(|c| format!("{} is {c}", job.key)),
+            }),
+            rhel_jira::Plan::Skip { reason, .. } => row.jira_skipped.push(JiraSkip {
+                key: job.key.clone(),
+                reason: plan.reason().unwrap_or_default(),
+                no_token: matches!(reason, rhel_jira::Skip::NoToken),
+            }),
+            _ => {}
+        }
+    }
+}
+
+/// Each of `keys` and its comments, in order, read on one client with
+/// at most [`JIRA_JOBS`] in flight. A client that cannot be built fails
+/// every read the same way.
+async fn read_jira(
+    keys: Vec<String>,
+) -> Vec<Result<Option<(sandogasa_jira::Issue, Vec<sandogasa_jira::Comment>)>, String>> {
+    let client = match crate::jira::client().await {
+        Ok(c) => std::sync::Arc::new(c),
+        Err(e) => return keys.iter().map(|_| Err(e.clone())).collect(),
+    };
+    let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(JIRA_JOBS));
+    let tasks: Vec<_> = keys
+        .into_iter()
+        .map(|key| {
+            let (client, permits) = (client.clone(), permits.clone());
+            tokio::spawn(async move {
+                let _permit = permits.acquire_owned().await;
+                rhel_jira::look_up(&client, &key).await
+            })
+        })
+        .collect();
+    let mut out = Vec::with_capacity(tasks.len());
+    for task in tasks {
+        out.push(task.await.unwrap_or_else(|e| Err(e.to_string())));
+    }
+    out
 }
 
 /// The default answer to "post this note?": yes, unless someone
@@ -848,28 +1017,35 @@ fn default_answer(action: Action) -> bool {
 }
 
 /// Post the pending notes: at a terminal each one after asking, with
-/// [`default_answer`] as the default; with `-y` the default answer
-/// unasked; none otherwise — an unattended run must not write
-/// unasked. Returns how many were left unposted.
+/// the note's own default (no for a GitLab note while the SIG owes a
+/// reply, and for a comment on a resolved RHEL issue); with `-y` that
+/// default unasked; none otherwise, as an unattended run must not
+/// write unasked. Returns how many were left unposted, failed Jira
+/// comments included.
 fn post(rows: &mut [Row], args: &PingArgs) -> Result<usize, Box<dyn std::error::Error>> {
     use std::io::IsTerminal;
     let base = gitlab_base();
     let interactive = !args.json && std::io::stdin().is_terminal();
     let mut skipped = 0;
+    // Built on the first Jira comment, for the rest of the run.
+    let mut jira: Option<Result<sandogasa_jira::JiraClient, String>> = None;
     for r in rows.iter_mut() {
-        let default = default_answer(r.assessment.action);
         for p in std::mem::take(&mut r.pending) {
             let go = if args.yes {
-                default
+                p.default
             } else if interactive {
-                let owed = if default {
-                    ""
-                } else {
-                    " — the SIG owes a reply on this change first"
+                // A Jira comment is shown in full before the question:
+                // the report names it only.
+                if let Target::Jira { preview, .. } = &p.target {
+                    eprintln!("\n{preview}");
+                }
+                let caveat = match (&p.caveat, p.default) {
+                    (Some(c), false) => format!(" — {c}"),
+                    _ => String::new(),
                 };
                 sandogasa_cli::confirm(
-                    &format!("{} {}: post {}?{owed}", r.package, r.release, p.describe),
-                    default,
+                    &format!("{} {}: post {}?{caveat}", r.package, r.release, p.describe),
+                    p.default,
                 )?
             } else {
                 false
@@ -884,6 +1060,23 @@ fn post(rows: &mut [Row], args: &PingArgs) -> Result<usize, Box<dyn std::error::
                 }
                 Target::Issue { project, iid } => {
                     gitlab::client(&base, project)?.add_note(*iid, &p.body)?
+                }
+                Target::Jira { key, .. } => {
+                    // A failure is a warning: the GitLab notes still go.
+                    let client = jira.get_or_insert_with(|| {
+                        sandogasa_cli::block_on(crate::jira::client()).and_then(|r| r)
+                    });
+                    let posted = match client {
+                        Ok(c) => {
+                            sandogasa_cli::block_on(c.add_comment(key, &p.body)).and_then(|r| r)
+                        }
+                        Err(e) => Err(e.clone()),
+                    };
+                    if let Err(e) = posted {
+                        eprintln!("warning: {} {}: {e}", r.package, r.release);
+                        skipped += 1;
+                        continue;
+                    }
                 }
             }
             if !args.json {
@@ -938,11 +1131,12 @@ fn closed_line(r: &Row) -> String {
 /// the last upstream word when there is one; then, for more than one
 /// change, what the SIG has to do next, gathered.
 pub fn render(rows: &[Row]) -> String {
-    let verb = |what: &str, done: bool| {
+    // What a note does, as it will or as it did.
+    let verb = |will: &str, did: &str, done: bool| {
         if done {
-            format!("posted {what}")
+            did.to_string()
         } else {
-            format!("to post {what}")
+            format!("will {will}")
         }
     };
     let mut out = Vec::new();
@@ -963,7 +1157,11 @@ pub fn render(rows: &[Row]) -> String {
                 if a.tell_issue_behind {
                     format!(
                         "; {}",
-                        verb("note on the tracking issue", has("behind@issue"))
+                        verb(
+                            "comment on the tracking issue",
+                            "commented on the tracking issue",
+                            has("behind@issue")
+                        )
                     )
                 } else {
                     String::new()
@@ -976,7 +1174,11 @@ pub fn render(rows: &[Row]) -> String {
                 if a.tell_issue_behind {
                     format!(
                         "; {}",
-                        verb("note on the tracking issue", has("behind@issue"))
+                        verb(
+                            "comment on the tracking issue",
+                            "commented on the tracking issue",
+                            has("behind@issue")
+                        )
                     )
                 } else {
                     String::new()
@@ -986,7 +1188,7 @@ pub fn render(rows: &[Row]) -> String {
             Action::RebaseMr => format!(
                 "rebase-mr — @{}: conflicts; {}",
                 r.mr_author,
-                verb("rebase note", has("rebase@mr"))
+                verb("ask for a rebase", "asked for a rebase", has("rebase@mr"))
             ),
             Action::Respond => {
                 "respond — SIG owes the reply; notes here default to no until it is given"
@@ -994,7 +1196,7 @@ pub fn render(rows: &[Row]) -> String {
             }
             Action::Ping => format!(
                 "ping — maintainer: {}{}",
-                verb("ping", has("ping@mr")),
+                verb("ping", "pinged", has("ping@mr")),
                 a.pinged_at
                     .map(|t| format!(" (last pinged {})", t.format("%Y-%m-%d")))
                     .unwrap_or_default()
@@ -1047,23 +1249,45 @@ pub fn render(rows: &[Row]) -> String {
                 r.stream_nvr.as_deref().unwrap_or("?"),
             ));
         }
+        // Each announcement, then where it goes, one bullet each; the
+        // RHEL issues go with the release, under a heading of their own
+        // when GitLab has been told already.
+        let jira = jira_bullets(r);
+        let mut jira_said = jira.is_empty();
+        let bullets = |out: &mut Vec<String>, items: &[String]| {
+            out.extend(items.iter().map(|i| format!("      - {i}")));
+        };
         for an in &a.announce {
             let mut where_ = Vec::new();
             if an.to_mr {
-                where_.push(verb("on the MR", has(&format!("announce {}@mr", an.stage))));
+                where_.push(verb(
+                    "comment on the MR",
+                    "commented on the MR",
+                    has(&format!("announce {}@mr", an.stage)),
+                ));
             }
             if an.to_issue {
                 where_.push(verb(
-                    "on the tracking issue",
+                    "comment on the tracking issue",
+                    "commented on the tracking issue",
                     has(&format!("announce {}@issue", an.stage)),
                 ));
             }
-            out.push(format!(
-                "    announce {} ({}): {}",
-                an.nvr,
-                an.stage,
-                where_.join(", ")
-            ));
+            if an.stage == "release" && !jira_said {
+                where_.extend(jira.iter().cloned());
+                jira_said = true;
+            }
+            out.push(format!("    announce {} ({}):", an.nvr, an.stage));
+            bullets(&mut out, &where_);
+        }
+        if !jira_said {
+            let nvr = a
+                .jira_release
+                .as_deref()
+                .or(r.release_nvr.as_deref())
+                .unwrap_or("the release build");
+            out.push(format!("    announce {nvr} (release):"));
+            bullets(&mut out, &jira);
         }
         if let Some(resp) = &a.last_response {
             out.push(format!(
@@ -1078,7 +1302,49 @@ pub fn render(rows: &[Row]) -> String {
         out.push(String::new());
         out.push(summary(rows));
     }
+    if rows
+        .iter()
+        .flat_map(|r| &r.jira_skipped)
+        .any(|s| s.no_token)
+    {
+        out.push(String::new());
+        out.push(format!(
+            "No Jira token to comment with: `{JIRA_SET_UP}` sets the one the sandogasa tools \
+             share."
+        ));
+    }
     out.join("\n")
+}
+
+/// The report's bullets on the RHEL issues: each commented on, or to
+/// comment on, with a resolved issue's state, and each that gets no
+/// comment, with why.
+fn jira_bullets(r: &Row) -> Vec<String> {
+    let mut out: Vec<String> = r
+        .posted
+        .iter()
+        .filter_map(|t| t.strip_prefix("announce release@"))
+        .filter(|k| *k != "mr" && *k != "issue")
+        .map(|k| format!("Jira {k}: commented"))
+        .collect();
+    for p in &r.pending {
+        if let Target::Jira { key, .. } = &p.target {
+            out.push(match (&p.caveat, p.default) {
+                // The caveat names the issue, which the bullet does.
+                (Some(c), false) => {
+                    let c = c.strip_prefix(&format!("{key} is ")).unwrap_or(c);
+                    format!("Jira {key}: will comment if asked (not by default: {c}), shown below")
+                }
+                _ => format!("Jira {key}: will comment, shown below"),
+            });
+        }
+    }
+    out.extend(
+        r.jira_skipped
+            .iter()
+            .map(|s| format!("Jira {}: won't comment; {}", s.key, s.reason)),
+    );
+    out
 }
 
 /// What the SIG has to do next, by kind, one change per line with
@@ -1123,7 +1389,12 @@ fn summary(rows: &[Row]) -> String {
     let behind_reply = rows
         .iter()
         .filter(|r| !default_answer(r.assessment.action))
-        .map(|r| r.pending.len())
+        .map(|r| {
+            r.pending
+                .iter()
+                .filter(|p| !matches!(p.target, Target::Jira { .. }))
+                .count()
+        })
         .sum::<usize>();
     let mut out = vec!["Next for the SIG:".to_string()];
     for (label, lines) in [
@@ -1176,6 +1447,16 @@ pub fn run(args: &PingArgs) -> ExitCode {
     if pending == 0 {
         return ExitCode::SUCCESS;
     }
+    // The Jira comments in full, below the report, where nothing asks
+    // about each before it would go; at a terminal, each is shown at
+    // its question instead.
+    if args.dry_run || args.yes {
+        for p in rows.iter().flat_map(|r| &r.pending) {
+            if let Target::Jira { preview, .. } = &p.target {
+                println!("\n{}", preview.trim_end());
+            }
+        }
+    }
     if args.dry_run {
         eprintln!("\n{pending} note(s) would be offered; run without --dry-run to be asked");
         return ExitCode::SUCCESS;
@@ -1183,7 +1464,9 @@ pub fn run(args: &PingArgs) -> ExitCode {
     println!();
     match post(&mut rows, args) {
         Ok(0) => {}
-        Ok(skipped) if args.yes => eprintln!("{skipped} note(s) not posted (reply owed)"),
+        Ok(skipped) if args.yes => eprintln!(
+            "{skipped} note(s) not posted (a reply owed, a resolved RHEL issue, or a failure)"
+        ),
         Ok(skipped) => eprintln!(
             "{skipped} note(s) left unposted; at a terminal each is offered, -y takes the defaults"
         ),
@@ -1250,6 +1533,15 @@ mod tests {
             }],
             "the same NVR in both tags is announced as released only"
         );
+        assert_eq!(a.jira_release.as_deref(), Some(PU));
+        // Announced everywhere already: Jira may still be owed one,
+        // which only Jira's comments can say.
+        let said = [note(ME, &build_marker(PU, "release"), NOW, false)];
+        let mut f = facts(&said, "2025-12-14T20:38:23Z");
+        f.issue_notes = &said;
+        let told = assess(&f, ME, at(NOW), W);
+        assert!(told.announce.is_empty());
+        assert_eq!(told.jira_release.as_deref(), Some(PU));
         let recent = assess(&facts(&[], "2026-09-15T00:00:00Z"), ME, at(NOW), W);
         assert_eq!(recent.action, Action::Active);
         assert_eq!(recent.quiet_days, 7);
@@ -1263,6 +1555,7 @@ mod tests {
         assert_eq!(a.action, Action::RebaseBuild);
         assert!(a.tell_issue_behind);
         assert!(a.announce.is_empty(), "no announcing a superseded build");
+        assert_eq!(a.jira_release, None);
         let said = [note(
             ME,
             &behind_body("PackageKit-1.2.8-10.el10", PU, "c10s"),
@@ -1491,6 +1784,7 @@ mod tests {
                 assessment: assess(&f, ME, at(NOW), W),
                 posted: vec![],
                 pending: vec![],
+                jira_skipped: vec![],
             }
         };
         // Landed (the MR merged): the tracking issue, which `retire` takes.
@@ -1713,6 +2007,7 @@ mod tests {
                 tell_issue_behind: true,
                 fix_in_testing: None,
                 announce: vec![],
+                jira_release: None,
                 last_activity: at("2025-12-14T20:38:23Z"),
                 quiet_days: 281,
                 pinged_at: None,
@@ -1724,12 +2019,13 @@ mod tests {
             },
             posted: vec![],
             pending: vec![],
+            jira_skipped: vec![],
         };
         let text = render(std::slice::from_ref(&row));
         assert!(
             text.contains(
                 "rebase-build — SIG: stock PackageKit-1.2.8-9.el10 is past \
-                 PackageKit-1.2.8-9~proposed.el10; to post note on the tracking issue; \
+                 PackageKit-1.2.8-9~proposed.el10; will comment on the tracking issue; \
                  quiet 281 days (since 2025-12-14); GitLab: mergeable"
             ),
             "{text}"
@@ -1779,6 +2075,7 @@ mod tests {
                 assessment: assess(&f, ME, at(NOW), W),
                 posted: vec![],
                 pending: vec![],
+                jira_skipped: vec![],
             }
         };
         // Stock past the SIG's build: verify, then retire.
@@ -1833,8 +2130,11 @@ mod tests {
                         iid: 1,
                     },
                     body: String::new(),
+                    default: true,
+                    caveat: None,
                 })
                 .collect(),
+            jira_skipped: vec![],
         };
         // ping, posted; rebase-mr, posted; rebase-build with a pending
         // note; no MR; a held ping; waiting; respond with pending notes.
@@ -1864,10 +2164,10 @@ mod tests {
         let rows = [ping, rebase_mr, rebase_build, no_mr, held, waiting, respond];
         let text = render(&rows);
         for needle in [
-            "ping — maintainer: posted ping",
-            "rebase-mr — @ngompa: conflicts; posted rebase note",
+            "ping — maintainer: pinged",
+            "rebase-mr — @ngompa: conflicts; asked for a rebase",
             "rebase-build — SIG: stock PackageKit-1.2.8-10.el10 is past",
-            "to post note on the tracking issue",
+            "will comment on the tracking issue",
             "no MR yet — nothing upstream to nudge",
             "ping held — GitLab has not checked whether this still merges",
             "waiting — pinged 2026-09-01, no response",
@@ -1896,6 +2196,7 @@ mod tests {
     fn quiet_mr_world(
         server: &wiremock::MockServer,
         rt: &tokio::runtime::Runtime,
+        jira_lines: &str,
     ) -> tempfile::TempDir {
         use serde_json::json;
         use wiremock::matchers::{method, path, query_param};
@@ -1916,8 +2217,8 @@ mod tests {
                 .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
                     "iid": 3,
                     "title": "PackageKit — CVE-2026-1",
-                    "description": "- **MR**: [Fix](https://gitlab.example/redhat/centos-stream/rpms/PackageKit/-/merge_requests/10) — opened\n\
-                                    - **Release**: c10s",
+                    "description": format!("- **MR**: [Fix](https://gitlab.example/redhat/centos-stream/rpms/PackageKit/-/merge_requests/10) — opened\n\
+                                    {jira_lines}- **Release**: c10s"),
                     "state": "opened",
                     "web_url": "https://gitlab.example/CentOS/proposed_updates/rpms/PackageKit/-/issues/3",
                     "assignees": [],
@@ -2012,7 +2313,7 @@ mod tests {
     fn a_scan_reads_the_issue_its_mr_and_the_builds_into_a_ping() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let server = rt.block_on(wiremock::MockServer::start());
-        let dir = quiet_mr_world(&server, &rt);
+        let dir = quiet_mr_world(&server, &rt, "");
         let path = format!(
             "{}:{}",
             dir.path().display(),
@@ -2065,7 +2366,7 @@ mod tests {
         use wiremock::{Mock, ResponseTemplate};
         let rt = tokio::runtime::Runtime::new().unwrap();
         let server = rt.block_on(wiremock::MockServer::start());
-        let dir = quiet_mr_world(&server, &rt);
+        let dir = quiet_mr_world(&server, &rt, "");
         rt.block_on(async {
             Mock::given(method("POST"))
                 .and(path(
@@ -2112,6 +2413,208 @@ mod tests {
         assert_eq!(
             rows[0].posted,
             ["announce release@mr", "announce release@issue", "ping@mr"]
+        );
+        rt.block_on(server.verify());
+    }
+
+    /// The released build is offered on the RHEL issues the tracking
+    /// issue names: an open one by default, a resolved one only when
+    /// asked for, and a restricted one never.
+    #[test]
+    #[serial_test::serial]
+    fn a_released_build_is_announced_on_its_rhel_issues_as_jira_shows_them() {
+        use serde_json::json;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, ResponseTemplate};
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(wiremock::MockServer::start());
+        let jira = |key: &str| format!("- **JIRA**: [{key}](https://t/{key}) — New\n");
+        let dir = quiet_mr_world(
+            &server,
+            &rt,
+            &[jira("RHEL-1"), jira("RHEL-2"), jira("RHEL-3")].concat(),
+        );
+        let issue = |key: &str, fields: serde_json::Value| {
+            Mock::given(method("GET"))
+                .and(path(format!("/rest/api/2/issue/{key}")))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_json(json!({"key": key, "fields": fields})),
+                )
+        };
+        rt.block_on(async {
+            issue("RHEL-1", json!({"summary": "s", "status": {"name": "New"}}))
+                .mount(&server)
+                .await;
+            issue(
+                "RHEL-2",
+                json!({"summary": "s", "status": {"name": "Closed"},
+                       "resolution": {"name": "Won't Do"}}),
+            )
+            .mount(&server)
+            .await;
+            issue(
+                "RHEL-3",
+                json!({"summary": "s", "status": {"name": "New"},
+                       "security": {"name": "Embargoed Security Issue"}}),
+            )
+            .mount(&server)
+            .await;
+            for key in ["RHEL-1", "RHEL-2", "RHEL-3"] {
+                Mock::given(method("GET"))
+                    .and(path(format!("/rest/api/2/issue/{key}/comment")))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                        "startAt": 0, "maxResults": 50, "total": 0, "comments": [],
+                    })))
+                    .mount(&server)
+                    .await;
+            }
+            Mock::given(method("POST"))
+                .and(path("/rest/api/2/issue/RHEL-1/comment"))
+                .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id": "1"})))
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/rest/api/2/issue/RHEL-2/comment"))
+                .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id": "2"})))
+                .expect(0)
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path(
+                    "/api/v4/projects/redhat%2Fcentos-stream%2Frpms%2FPackageKit/merge_requests/10/notes",
+                ))
+                .respond_with(ResponseTemplate::new(201).set_body_json(json!({})))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path(
+                    "/api/v4/projects/CentOS%2Fproposed_updates%2Frpms%2FPackageKit/issues/3/notes",
+                ))
+                .respond_with(ResponseTemplate::new(201).set_body_json(json!({})))
+                .mount(&server)
+                .await;
+        });
+        let path = format!(
+            "{}:{}",
+            dir.path().display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let _guard = crate::test_support::EnvGuard::new(&[
+            ("GITLAB_TOKEN", "test-token"),
+            ("JIRA_TOKEN", "pat"),
+            ("JIRA_EMAIL", ""),
+            ("XDG_CONFIG_HOME", &dir.path().to_string_lossy()),
+            ("CPU_SIG_TRACKER_GITLAB_BASE", &server.uri()),
+            ("CPU_SIG_TRACKER_JIRA_BASE", &server.uri()),
+            ("PATH", &path),
+        ]);
+
+        {
+            // Without a token nothing is read: every issue gets none,
+            // for that reason.
+            let _anonymous = crate::test_support::EnvGuard::new(&[("JIRA_TOKEN", "")]);
+            let rows = scan(&ping_args(dir.path())).unwrap();
+            assert_eq!(rows[0].jira_skipped.len(), 3);
+            assert_eq!(rows[0].jira_skipped[0].reason, "no Jira token");
+            let text = render(&rows);
+            assert!(
+                text.contains(
+                    "      - Jira RHEL-1: won't comment; no Jira token\n\
+                     \x20     - Jira RHEL-2: won't comment; no Jira token\n"
+                ),
+                "{text}"
+            );
+            assert!(
+                text.ends_with(
+                    "\n\nNo Jira token to comment with: `cpu-sig-tracker config` sets the one \
+                     the sandogasa tools share."
+                ),
+                "{text}"
+            );
+            let read = rt.block_on(server.received_requests()).unwrap();
+            assert!(!read.iter().any(|r| r.url.path().starts_with("/rest/api")));
+        }
+        let mut rows = scan(&ping_args(dir.path())).unwrap();
+        let r = &rows[0];
+        let jira: Vec<(&str, bool, Option<&str>)> = r
+            .pending
+            .iter()
+            .filter(|p| matches!(p.target, Target::Jira { .. }))
+            .map(|p| (p.tag.as_str(), p.default, p.caveat.as_deref()))
+            .collect();
+        assert_eq!(
+            jira,
+            [
+                ("announce release@RHEL-1", true, None),
+                (
+                    "announce release@RHEL-2",
+                    false,
+                    Some("RHEL-2 is Closed (Won't Do)")
+                ),
+            ]
+        );
+        let text = render(&rows);
+        assert!(
+            text.ends_with(
+                "    announce PackageKit-1.2.8-9~proposed.el10 (release):\n\
+                 \x20     - will comment on the MR\n\
+                 \x20     - will comment on the tracking issue\n\
+                 \x20     - Jira RHEL-1: will comment, shown below\n\
+                 \x20     - Jira RHEL-2: will comment if asked (not by default: Closed (Won't \
+                 Do)), shown below\n\
+                 \x20     - Jira RHEL-3: won't comment; restricted: Embargoed Security Issue"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("No Jira token"), "{text}");
+        // The comment says how to install the build and links the
+        // tracking issue.
+        let Some(Pending {
+            target: Target::Jira { preview, .. },
+            ..
+        }) = r.pending.iter().find(|p| p.tag.ends_with("RHEL-1"))
+        else {
+            panic!("no RHEL-1 comment");
+        };
+        assert!(
+            preview.contains("sudo dnf upgrade PackageKit")
+                && preview.contains("PackageKit/-/issues/3]"),
+            "{preview}"
+        );
+
+        // -y posts the open issue's only, and the GitLab notes.
+        let yes = PingArgs {
+            yes: true,
+            ..ping_args(dir.path())
+        };
+        assert_eq!(post(&mut rows, &yes).unwrap(), 1);
+        assert!(
+            rows[0]
+                .posted
+                .contains(&"announce release@RHEL-1".to_string())
+        );
+        let text = render(&rows);
+        assert!(
+            text.ends_with(
+                "    announce PackageKit-1.2.8-9~proposed.el10 (release):\n\
+                 \x20     - commented on the MR\n\
+                 \x20     - commented on the tracking issue\n\
+                 \x20     - Jira RHEL-1: commented\n\
+                 \x20     - Jira RHEL-3: won't comment; restricted: Embargoed Security Issue"
+            ),
+            "{text}"
+        );
+        // GitLab told already, the RHEL issues get a line of their own.
+        rows[0].assessment.announce.clear();
+        assert!(
+            render(&rows).ends_with(
+                "    announce PackageKit-1.2.8-9~proposed.el10 (release):\n\
+                 \x20     - Jira RHEL-1: commented\n\
+                 \x20     - Jira RHEL-3: won't comment; restricted: Embargoed Security Issue"
+            ),
+            "{}",
+            render(&rows)
         );
         rt.block_on(server.verify());
     }

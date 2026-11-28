@@ -1,6 +1,6 @@
 .ie \n(.g .ds Aq \(aq
 .el .ds Aq '
-.TH cpu-sig-tracker 1 2026-11-24 "sandogasa 0.29.0" "Sandogasa Manual"
+.TH cpu-sig-tracker 1 2026-11-28 "sandogasa 0.29.0" "Sandogasa Manual"
 .SH NAME
 cpu\-sig\-tracker \- Track CentOS Proposed Updates SIG package state across Koji, GitLab and JIRA
 .SH SYNOPSIS
@@ -363,7 +363,7 @@ Days after an unanswered ping before it is repeated (default 30)
 Report only: never prompt, never post
 .TP
 \fB\-y\fR, \fB\-\-yes\fR
-Take the default answer at every prompt without asking, for an unattended run: post each note unless the SIG owes a reply on that change
+Take the default answer at every prompt without asking, for an unattended run: post each note unless the SIG owes a reply on that change, or it comments on a resolved RHEL issue
 .SH OUTPUT
 .TP
 \fB\-\-json\fR

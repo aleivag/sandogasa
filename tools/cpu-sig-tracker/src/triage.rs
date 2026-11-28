@@ -317,7 +317,7 @@ pub fn rated_cve_lines(
     nvd: &mut crate::jira_issue::Nvd,
     verbose: bool,
 ) -> Vec<String> {
-    let Ok(runtime) = crate::jira::runtime() else {
+    let Ok(runtime) = sandogasa_cli::runtime::runtime() else {
         return cves.iter().map(|c| cve_line(c, &[])).collect();
     };
     let names: Vec<&str> = cves.iter().map(String::as_str).collect();

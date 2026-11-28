@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+### cpu-sig-tracker ping announces a released Proposed Update on its RHEL issues
+
+`cpu-sig-tracker ping` announced a released build on the merge request
+and the tracking issue only, so a RHEL issue whose fix the SIG released
+by hand, without `cbspkg promote` (git 2.52.1 on 2026-11-13), was never
+told. `ping` now also offers the comment `cbspkg promote` posts on each
+RHEL issue the tracking issue names: the build, how to install it, and
+the tracking issue, shown in full before it is offered and with
+`--dry-run`. An issue whose comments already name the build, a
+restricted issue, and a run without a Jira token get none, and the
+report says why; a resolved issue is offered with no as the default,
+which `-y` takes. A failure posting is a warning.
+
+`cpu-sig-tracker` now logs in to Jira through
+`sandogasa_jira::JiraClient::for_site` and runs on the shared
+`sandogasa_cli::block_on` runtime, instead of copies of its own, and
+reads `JIRA_EMAIL` and `JIRA_TOKEN` as `cbspkg` does: an empty one
+counts as unset, and `JIRA_TOKEN` alone keeps the Atlassian email set
+for the site (the one the sandogasa tools share, or `cpu-sig-tracker`'s
+own), logging in through Atlassian's gateway rather than as a bearer. A
+self-hosted Jira's token, kept in the keyring without an email, still
+logs in as a bearer. `ping` reads the RHEL issues of all its tracking
+issues together, a few at a time on one login, and none without a
+token. `docs/tokens.md` lists the comment among the uses of
+`write:jira-work`. Suggested by Davide Cavalca. Resolves #156.
+
 ### cbspkg promote comments on the RHEL issue a released Proposed Update fixes
 
 When `cbspkg promote` released a CentOS Proposed Updates build, the
@@ -530,7 +556,8 @@ it (`plan` over what `look_up` read, then `post`), skipping a
 restricted issue, one whose comments already name the build, and a run
 without a Jira token. A resolved issue is planned with its state, and
 `Plan::suggested` is false for it, so a caller asking whether to post
-makes no the default. Refs #156.
+makes no the default; `Plan::reason` says in a few words why an issue
+gets no comment, for a report line. Refs #156.
 
 ### sandogasa-jira: an issue's security level and its comments
 

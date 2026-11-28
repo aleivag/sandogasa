@@ -207,8 +207,8 @@ pub const SERVICES: &[Service] = &[
             },
             Use {
                 tool: "cpu-sig-tracker",
-                needs: "read:jira-user, read:jira-work; write:jira-work to file issues",
-                why: "reads RHEL issues, and files them with jira --file",
+                needs: "read:jira-user, read:jira-work; write:jira-work to file issues and comment",
+                why: "reads RHEL issues, files them with jira --file, and ping comments on them",
             },
         ],
     },
@@ -765,7 +765,7 @@ mod tests {
                 "  What to grant:\n\
                  \x20 - cpu-sig-tracker (this tool):\n\
                  \x20   - read:jira-user, read:jira-work\n\
-                 \x20   - write:jira-work to file issues\n\
+                 \x20   - write:jira-work to file issues and comment\n\
                  \x20 - cbspkg: read:jira-work, write:jira-work\n\
                  \x20 For all of them:\n\
                  \x20   read:jira-user\n\

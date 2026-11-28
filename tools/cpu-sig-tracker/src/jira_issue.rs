@@ -575,7 +575,7 @@ fn run_inner(args: &JiraArgs) -> Result<(), Box<dyn std::error::Error>> {
     }
     let ask = !args.yes && !args.json && std::io::stdin().is_terminal();
     let target = resolve_target(args, ask)?;
-    let runtime = crate::jira::runtime()?;
+    let runtime = sandogasa_cli::runtime::runtime()?;
     let client = runtime.block_on(crate::jira::client())?;
 
     // An issue may exist already: Product Security files its own for

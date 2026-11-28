@@ -47,8 +47,12 @@ pub enum Plan {
 pub enum Skip {
     /// It has this security level, so not everyone may read it.
     Restricted(String),
-    /// An earlier comment already names the build.
-    Mentioned,
+    /// An earlier comment already names the build: by whom, and on
+    /// which day, as far as Jira says.
+    Mentioned {
+        by: Option<String>,
+        on: Option<String>,
+    },
     /// Jira answered that there is no such issue, or none these
     /// credentials can see.
     NotVisible,
@@ -78,6 +82,22 @@ impl Plan {
     /// answer Enter gives.
     pub fn suggested(&self) -> bool {
         matches!(self, Plan::Post { closed: None, .. })
+    }
+
+    /// For a report line, why there is no comment, in a few words
+    /// (`restricted: Red Hat Employee`, `no Jira token`); `None` for a
+    /// comment to post.
+    pub fn reason(&self) -> Option<String> {
+        let Plan::Skip { reason, .. } = self else {
+            return None;
+        };
+        Some(match reason {
+            Skip::Restricted(level) => format!("restricted: {level}"),
+            Skip::Mentioned { by, on } => format!("{} already names it", said(by, on)),
+            Skip::NotVisible => "not visible to this account".to_string(),
+            Skip::NoToken => "no Jira token".to_string(),
+            Skip::Lookup(e) => format!("could not be read: {e}"),
+        })
     }
 
     /// For a person: the comment as it will be posted, indented under a
@@ -113,7 +133,9 @@ impl Plan {
             Plan::Skip { key, nvr, reason } => {
                 let why = match reason {
                     Skip::Restricted(level) => format!("it is restricted ({level})"),
-                    Skip::Mentioned => format!("a comment there already names {nvr}"),
+                    Skip::Mentioned { by, on } => {
+                        format!("{} already names {nvr}", said(by, on))
+                    }
                     Skip::NotVisible => "Jira shows no such issue to this account".to_string(),
                     Skip::NoToken => format!(
                         "there is no Jira token to post with (`{set_up}` sets the one the \
@@ -224,8 +246,15 @@ pub fn plan(
     if let Some(level) = issue.security_level() {
         return skip(Skip::Restricted(level.to_string()));
     }
-    if comments.iter().any(|c| mentions(&c.body, nvr)) {
-        return skip(Skip::Mentioned);
+    if let Some(c) = comments.iter().find(|c| mentions(&c.body, nvr)) {
+        return skip(Skip::Mentioned {
+            by: c.author.as_ref().map(|a| a.display_name.clone()),
+            on: c
+                .created
+                .as_deref()
+                .and_then(|t| t.get(..10))
+                .map(String::from),
+        });
     }
     if !can_post {
         return skip(Skip::NoToken);
@@ -259,6 +288,17 @@ pub async fn post(client: &JiraClient, plan: &Plan) -> Result<(), String> {
     match plan {
         Plan::Post { key, body, .. } => client.add_comment(key, body).await.map(|_| ()),
         Plan::Skip { .. } => Ok(()),
+    }
+}
+
+/// The comment that already names a build, for a person: "Davide
+/// Cavalca's comment of 2026-11-13", or as much of that as Jira gave.
+fn said(by: &Option<String>, on: &Option<String>) -> String {
+    match (by, on) {
+        (Some(by), Some(on)) => format!("{by}'s comment of {on}"),
+        (Some(by), None) => format!("a comment by {by}"),
+        (None, Some(on)) => format!("a comment of {on}"),
+        (None, None) => "a comment there".to_string(),
     }
 }
 
@@ -423,7 +463,29 @@ mod tests {
             issue(None),
             vec![said(&format!("Fixed in {NVR}, see ..."))],
         )));
-        assert_eq!(reason(decide(found, true)), Skip::Mentioned);
+        assert_eq!(
+            reason(decide(found, true)),
+            Skip::Mentioned { by: None, on: None }
+        );
+        // Who said it, and when, as far as Jira says.
+        let theirs: Comment = serde_json::from_value(serde_json::json!({
+            "id": "2", "body": format!("Shipped as {NVR}"),
+            "author": {"displayName": "Davide Cavalca"},
+            "created": "2026-11-13T22:58:00.000+0000",
+        }))
+        .unwrap();
+        let p = decide(Ok(Some((issue(None), vec![theirs]))), true);
+        assert_eq!(
+            p.reason().as_deref(),
+            Some("Davide Cavalca's comment of 2026-11-13 already names it")
+        );
+        assert_eq!(
+            p.describe("x"),
+            format!(
+                "No comment on RHEL-306261: Davide Cavalca's comment of 2026-11-13 already \
+                 names {NVR}.\n"
+            )
+        );
     }
 
     #[test]
@@ -478,7 +540,7 @@ mod tests {
             "No comment on RHEL-1: it is restricted (Red Hat Employee).\n"
         );
         assert_eq!(
-            skip(Skip::Mentioned).describe("cbspkg"),
+            skip(Skip::Mentioned { by: None, on: None }).describe("cbspkg"),
             format!("No comment on RHEL-1: a comment there already names {NVR}.\n")
         );
         assert!(
@@ -495,6 +557,38 @@ mod tests {
             skip(Skip::Lookup("503".into()))
                 .describe("x")
                 .contains("could not be read: 503")
+        );
+        let reasons: Vec<Option<String>> = [
+            skip(Skip::Restricted("Red Hat Employee".into())),
+            skip(Skip::Mentioned { by: None, on: None }),
+            skip(Skip::Mentioned {
+                by: Some("A".into()),
+                on: None,
+            }),
+            skip(Skip::Mentioned {
+                by: None,
+                on: Some("2026-11-13".into()),
+            }),
+            skip(Skip::NotVisible),
+            skip(Skip::NoToken),
+            skip(Skip::Lookup("503".into())),
+            post,
+        ]
+        .iter()
+        .map(Plan::reason)
+        .collect();
+        assert_eq!(
+            reasons,
+            [
+                Some("restricted: Red Hat Employee".to_string()),
+                Some("a comment there already names it".to_string()),
+                Some("a comment by A already names it".to_string()),
+                Some("a comment of 2026-11-13 already names it".to_string()),
+                Some("not visible to this account".to_string()),
+                Some("no Jira token".to_string()),
+                Some("could not be read: 503".to_string()),
+                None,
+            ]
         );
     }
 
@@ -533,7 +627,7 @@ mod tests {
         let skip = Plan::Skip {
             key: "RHEL-306261".into(),
             nvr: NVR.into(),
-            reason: Skip::Mentioned,
+            reason: Skip::Mentioned { by: None, on: None },
         };
         post(&client, &skip).await.unwrap();
     }
