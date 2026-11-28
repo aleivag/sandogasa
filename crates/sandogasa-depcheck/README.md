@@ -18,7 +18,7 @@ constraints compared as RPM does.
 
 The repositories come through the `RepoQuery` trait, which fedrq's view
 implements; a tool can supply its own, for builds no repository holds
-yet. ebranch's `check-update` uses it for Fedora and EPEL updates.
+yet. `ebranch`'s `check-update` uses it for Fedora and EPEL updates.
 
 `render` shows the result the same way in every tool: `package_summary`
 and `findings` give the Markdown a comment carries (Bodhi, GitLab), the

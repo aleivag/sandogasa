@@ -5,12 +5,12 @@ Koji hub XML-RPC client for the sandogasa workspace.
 Koji's hub speaks XML-RPC (there is no JSON API), so this crate
 carries a minimal client: the `xmlrpc` module is the wire layer (a
 `Value` tree over blocking reqwest + quick-xml, extracted from
-[koji-diff](../../tools/koji-diff/)), and the `hub` module is a
+[`koji-diff`](../../tools/koji-diff/)), and the `hub` module is a
 typed layer over the hub methods the sandogasa tools use.
 
 Anonymous calls work for all the read methods here — no Koji
 credentials and no `koji` CLI required (contrast with
-[sandogasa-koji](../sandogasa-koji/), which wraps the CLI).
+[`sandogasa-koji`](../sandogasa-koji/), which wraps the CLI).
 
 ## API
 

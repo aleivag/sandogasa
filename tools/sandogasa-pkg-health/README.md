@@ -10,9 +10,9 @@ run them on different schedules.
 pkg-health is the **observe** side of the inventory tooling:
 read-only, no credentials needed, safe to run from cron. Acting on
 what it finds — triaging and closing bugs, curating the inventory —
-is [poi-tracker](../poi-tracker/)'s job. Rule of thumb: anything
+is [`poi-tracker`](../poi-tracker/)'s job. Rule of thumb: anything
 that produces a report to watch over time belongs here; anything
-that writes (to Bugzilla or the inventory) belongs in poi-tracker.
+that writes (to Bugzilla or the inventory) belongs in `poi-tracker`.
 
 Reports persist to TOML and update incrementally: re-running a
 single check (or just a subset of packages) preserves the stored
@@ -26,7 +26,7 @@ release so `f44`, `f45`, `epel10`, etc. can be aged independently.
 cargo install sandogasa-pkg-health
 ```
 
-Requires a [sandogasa-inventory](../../crates/sandogasa-inventory/)
+Requires a [`sandogasa-inventory`](../../crates/sandogasa-inventory/)
 TOML file describing the packages to audit.
 
 ## Usage
@@ -72,7 +72,7 @@ sandogasa-pkg-health run -i inventory.toml -o health.toml --cheap \
 
 - `bug_count` (Medium) — open bugs by category (security, FTBFS,
   update request, …) per release variant, classified via
-  [sandogasa-bugclass](../../crates/sandogasa-bugclass/)
+  [`sandogasa-bugclass`](../../crates/sandogasa-bugclass/)
 - `maintainer_count` (Cheap) — effective committer count from
   dist-git ACLs with Pagure group expansion. Also flags
   **orphaned** packages (dist-git owner is the `orphan` sentinel
@@ -83,8 +83,8 @@ sandogasa-pkg-health run -i inventory.toml -o health.toml --cheap \
 - `pending_update` (Medium) — pending upstream update from the
   open release-monitoring bug, classified by semver impact
   (breaking / non-breaking, via
-  [sandogasa-bugclass](../../crates/sandogasa-bugclass/)'s shared
-  classifier — the same one poi-tracker's `semver-audit` uses).
+  [`sandogasa-bugclass`](../../crates/sandogasa-bugclass/)'s shared
+  classifier — the same one `poi-tracker`'s `semver-audit` uses).
   A spec already matching the advertised version is verified
   against rawhide's Koji tag chain before being called a stale
   bug: a build still in a side tag or gating reports as

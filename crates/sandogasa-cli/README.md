@@ -45,7 +45,7 @@ exactly as it would be typed (`show_command`), and runs it
 (`run_required`, `run_capture`, …), pausing for Enter first under
 `--explain` and running nothing under `--dry-run`. Color goes through
 `anstream`, which drops it for a pipe or with `NO_COLOR`. It came from
-dbranch, whose `--explain` the workspace rule names as the model.
+`dbranch`, whose `--explain` the workspace rule names as the model.
 
 `ConfigArgs` holds the arguments every tool's `config` command takes
 (`Config(sandogasa_cli::ConfigArgs)`), so the flags and their help read

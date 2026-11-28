@@ -12,7 +12,7 @@ needs for the source side of a branch-request closure.
   deferred decisions. A `Policy` supplies what differs between walks
   — expansion, which requirements count, what a provider means, and
   the order results are absorbed in (attribution depends on it).
-  `walk` below is one policy; ebranch's branch-request closure is
+  `walk` below is one policy; `ebranch`'s branch-request closure is
   another.
 - **`PkgQuery`** — the backend seam: subpackages of sources, sources
   with their BuildRequires, providers of capabilities (each with its

@@ -8,7 +8,7 @@ extent ppc64le) delays every build — and scratch builds, which
 gate dist-git PR CI (installability, rmdepcheck, rpminspect,
 license-validate), run at lower priority still. Slow builders and
 insufficient builders aggravate each other, costing maintainer
-time and rewarding merging PRs without waiting for CI. koji-lag
+time and rewarding merging PRs without waiting for CI. `koji-lag`
 measures the problem from Koji task metadata: how long tasks
 queue, how long they build, and which architecture each build was
 actually bottlenecked on.
@@ -17,7 +17,7 @@ actually bottlenecked on.
 Generated reports are published to
 <https://forge.fedoraproject.org/packaging/koji-lag-metrics> — per day, week
 and month, as text, JSON and CSV, alongside the detected mass rebuilds and
-architecture stalls. Install koji-lag to ask a question those do not answer,
+architecture stalls. Install `koji-lag` to ask a question those do not answer,
 or to run it against another Koji.
 
 Everything works anonymously over the hub's XML-RPC API — no Koji

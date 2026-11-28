@@ -5,7 +5,7 @@ in the spirit of `fedpkg` and `centpkg`, but knowing each SIG's own
 conventions: where its package repos live, which branch builds into
 which collection, and what its build targets and tags are called. The
 SIGs known are Proposed Updates and Hyperscale (see
-[sandogasa-cbs](../../crates/sandogasa-cbs/)).
+[`sandogasa-cbs`](../../crates/sandogasa-cbs/)).
 
 A SIG's package repo is a pull mirror of the package's CentOS Stream
 repo: GitLab keeps Stream's branches current, and the SIG's own
@@ -264,7 +264,7 @@ builds and promotes only with `--rhel facebook`. `--to` names the stage
 when it is not the next one, such as `--to release` straight from
 `-candidate`.
 
-A build is checked before it moves, by the check ebranch's
+A build is checked before it moves, by the check `ebranch`'s
 `check-update` runs, and reported the same way. Its Provides and
 Requires, read from CBS, are compared with those of the package's
 newest build in the collection's `-release`, which is what everyone
@@ -296,7 +296,7 @@ run.
 
 The whole check also goes into the build's comment on its tracking
 issue, every version change listed in a collapsed list, ending with the
-cbspkg version and the command, so whoever tests or releases the build
+`cbspkg` version and the command, so whoever tests or releases the build
 can see what was checked; when nothing could be checked, the comment
 says why. In the plan before `Promote?`, the comment's preview names
 the check shown above it rather than repeat it; `--dry-run` shows each
@@ -314,11 +314,11 @@ that cannot be read leaves its builds alone, with a warning.
 
 The build's tracking issue, in the package's SIG repo, is updated:
 
-- for a Proposed Update, the open cpu-sig-tracker issue carrying the
+- for a Proposed Update, the open `cpu-sig-tracker` issue carrying the
   branch's release label (`c10s`) and whose `JIRA` line names its RHEL
   issue (`RHEL-306261`), as the branch `c10s-proposed-RHEL-306261`
   does;
-- for Hyperscale, the open `rfe::new-version` issue hs-relmon filed,
+- for Hyperscale, the open `rfe::new-version` issue `hs-relmon` filed,
   `ethtool-7.1 is available`; of several open, the one asking for the
   newest version the build reaches. A build older than that version
   (a release candidate, a rebuild) still gets its comment, saying so,
@@ -337,7 +337,7 @@ SIG-only commits an earlier one listed, from `build` or the promotion
 before, instead of listing them again; a different list, as after the
 merge request was updated, is listed in full.
 
-A Hyperscale issue's version table, which hs-relmon writes into its
+A Hyperscale issue's version table, which `hs-relmon` writes into its
 description, also has the rows of the build's release redrawn from
 what CBS now has, once the build reached or left `-testing` or
 `-release`: `Hyperscale 9 (release)` and `(testing)`, or the one
@@ -362,7 +362,7 @@ are left out. A collection with no build of the package in its
 from, does not count, and the comment names it. Promoting the last of
 them to `-release` adds that to the comment, with each collection's
 build, sets the issue to `Done` and closes it. While another is behind
-the issue stays open; hs-relmon closes it once main 9 and 10 catch up.
+the issue stays open; `hs-relmon` closes it once main 9 and 10 catch up.
 
 Each comment ends in a hidden marker, so a promotion already commented
 on gets no second comment, and a build that reached its stage gets its
@@ -459,7 +459,7 @@ request:
 4. `git branch --track <branch> <remote>/<branch>` makes a local branch
    tracking it, unless one exists, without switching to it:
    `git checkout <branch>` is then the branch `add-pkg` and the other
-   cbspkg commands work from.
+   `cbspkg` commands work from.
 
 The run then checks out the newest branch it carried, the newest
 Stream release's, unless the checkout has uncommitted changes, which

@@ -2,13 +2,13 @@
 
 Build dependency resolver for cross-branch package porting. Given a set
 of source packages, a source branch (e.g. `rawhide`), and a target branch
-or repository (e.g. `epel10`, a Koji side tag), ebranch discovers which
+or repository (e.g. `epel10`, a Koji side tag), `ebranch` discovers which
 BuildRequires are missing on the target, computes the full transitive
 closure, detects dependency cycles, and produces a phased build order
 for parallel execution. It can also verify that all subpackages will
 be installable after building, expanding the closure as needed.
 
-Beyond dependency resolution, ebranch files and escalates branch
+Beyond dependency resolution, `ebranch` files and escalates branch
 requests (`branch-request`), writes a spec's `bundled()` Provides from
 upstream's submodule pins (`bundled-provides`), analyzes crates.io
 dependencies
@@ -75,7 +75,7 @@ testing: that is the base-distro guard's question, and it asks what the
 base ships today.
 
 Koji repos can be used as source (`--source-repo @koji:f45-build`).
-Since `@koji:` repos only index binary RPMs, ebranch automatically
+Since `@koji:` repos only index binary RPMs, `ebranch` automatically
 uses `@koji-src:` for source RPM queries (BuildRequires, subpackage
 Requires) while keeping `@koji:` for binary RPM resolution.
 
@@ -619,7 +619,7 @@ No packages depend on the changed Provides. No breakage expected.
 On a terminal the report is in color: what the update drops in yellow
 (red for a soname), what would break in red, a clean result in green.
 Piped or redirected, or with `--color never`, it is Markdown, so it can
-be pasted directly into Bodhi comments; the comments ebranch posts are
+be pasted directly into Bodhi comments; the comments `ebranch` posts are
 that Markdown. While it works, a counter on stderr names the phase and
 the item it is on (`reading new provides 23/39: evolution-data-server`);
 `-v` replaces it with a line per step.
@@ -677,7 +677,7 @@ requires `-b` (a COPR builds for many chroots); `-b epel9` picks the
 `epel-9-*` chroot and compares against al9 plus `@epel`, as below.
 `--give-karma` and `--submit` don't apply to COPRs.
 
-For new provides, ebranch checks these sources in order:
+For new provides, `ebranch` checks these sources in order:
 1. **@testing** — preferred when the update has been pushed
    there, since the rendered repodata is authoritative. Two
    gates protect against a stale snapshot:
@@ -694,7 +694,7 @@ For new provides, ebranch checks these sources in order:
    (non-debug) binary back to its source, and
    a build is fresh if any of its binaries resolves to the
    expected version-release. If they disagree (typically
-   because `koji regen-repo` hasn't run yet), ebranch offers to
+   because `koji regen-repo` hasn't run yet), `ebranch` offers to
    run `koji regen-repo --wait <side-tag>` on your behalf
    (default yes), clears both the fedrq smartcache and the
    libdnf5 metadata cache so the re-check sees the regenerated
@@ -709,12 +709,12 @@ For new provides, ebranch checks these sources in order:
    see yet: an update that is `pending` or pushed to testing but not
    on the mirrors, builds given as NVRs before any update exists, and
    EPEL 10, whose `@testing` fedrq cannot query at all. With a Bodhi
-   update ebranch runs `bodhi updates download --updateid <alias>`;
+   update `ebranch` runs `bodhi updates download --updateid <alias>`;
    with builds alone it runs `koji download-build --nofailarch -a
    <host arch> -a noarch <nvr>` for each, which fetches the same
    `noarch` plus host architecture bodhi would. The directory is
    `$XDG_CACHE_HOME/ebranch/update-repos/<alias>/`, or
-   `…/<first-nvr>-<digest>/` when there is no alias. ebranch indexes
+   `…/<first-nvr>-<digest>/` when there is no alias. `ebranch` indexes
    it with `createrepo_c` and queries it through fedrq's
    `@baseurl:file://` class, which stands alone from the branch's
    repositories the way a side-tag repo does; the comparison is then
@@ -722,7 +722,7 @@ For new provides, ebranch checks these sources in order:
    directory is reused while the build list is unchanged and rebuilt
    when it changes. Needs `createrepo_c`, plus `bodhi-client` or
    `koji` depending on which download applies; without them, or if the
-   download fails, ebranch says so and falls through to the next mode.
+   download fails, `ebranch` says so and falls through to the next mode.
 4. **Reverse deps only** — lists affected packages for manual review
 
 `-b`/`--branch` and `-r`/`--repo` are override-only. The branch is
@@ -886,7 +886,7 @@ The full voting plan is shown for confirmation before anything is
 posted; `--yes` skips the prompts, taking the suggested `-1` where
 there is one and `0` where there is no verdict at all. The posted
 comment is the full Markdown check report with a provenance footer
-(ebranch version and the command invocation);
+(`ebranch` version and the command invocation);
 `--comment <TEXT>` adds reviewer notes as a section near the top,
 and you are prompted for notes interactively when the flag is
 omitted. When the update is your own,
@@ -920,7 +920,7 @@ default bugfix), `--severity` (required for `--type security`),
 `--stable-karma`/`--unstable-karma`/`--disable-autokarma` for the
 autopush thresholds.
 
-The bug list is settled before the plan is shown. First ebranch
+The bug list is settled before the plan is shown. First `ebranch`
 proposes bugs the update looks like it closes, from two places: bugs
 still open against a package it builds, and `rhbz#` references in the
 changelog entries it introduces, which can name a bug filed against
@@ -1246,7 +1246,7 @@ ebranch find-cycles systemd util-linux \
 
 ### Remove unused cached data
 
-ebranch keeps some data under `~/.cache/ebranch/` between runs, and
+`ebranch` keeps some data under `~/.cache/ebranch/` between runs, and
 records when each entry was last used. Nothing removes it on its own;
 `prune-cache` removes, whole, the entries that have gone unused for
 longer than their cache's age:
@@ -1765,7 +1765,7 @@ sandogasa tool shares, kept in `~/.config/sandogasa/config.toml` (over
 Bugzilla `[bugzilla] url` names, and `[fas."accounts.fedoraproject.org"]
 username`: `config` offers them from there, or from another tool's
 config, and moves them there, offering to remove the copies other tools
-hold. A `[bugzilla] email` or `[packager] fas` in ebranch's own file is
+hold. A `[bugzilla] email` or `[packager] fas` in `ebranch`'s own file is
 read first, and stays there when it differs from the shared one on
 purpose.
 
@@ -2096,8 +2096,8 @@ clears an optional one. A saved secret is never shown. `--token <host>`
 that host, even though one is saved, and leaves the other settings
 alone; [docs/tokens.md](../../docs/tokens.md) lists what each token
 needs. A secret cleared
-is turned off for ebranch (`api_key = "-"` in its file), so a cleared
-RPM Fusion key leaves ebranch reading RPM Fusion only; the keyring
+is turned off for `ebranch` (`api_key = "-"` in its file), so a cleared
+RPM Fusion key leaves `ebranch` reading RPM Fusion only; the keyring
 entry stays for the other tools, and `config` names it and says which
 are set up here ([docs/tokens.md](../../docs/tokens.md) shows how to
 remove an entry).

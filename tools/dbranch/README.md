@@ -8,7 +8,7 @@ Debian unstable, Debian stable proposed-updates, and Debian backports.
 A common Debian/Ubuntu packaging layout (managed with
 [git-buildpackage](https://honk.sigxcpu.org/piki/projects/git-buildpackage/))
 keeps the Debian packaging on one branch (e.g. `master` or
-`debian/unstable`) and further branches per downstream target. dbranch
+`debian/unstable`) and further branches per downstream target. `dbranch`
 automates the repetitive loops across them:
 
 - **`rebuild`** — bring an **Ubuntu PPA** branch (`noble`, `oracular`,
@@ -238,7 +238,7 @@ Every finding carries a command that shows the same thing, so a report
 can be checked rather than believed, and a `see:` line naming where its
 rule comes from: a Debian Policy or Developer's Reference section, a
 DEP, a man page or a manual, with a link. A check that no document
-backs says so, as dbranch's own practice, with the reason. Nothing is
+backs says so, as `dbranch`'s own practice, with the reason. Nothing is
 written. The exit
 status is non-zero when a finding would block a sponsor — a program
 that does not start, packaging describing a different source, a patch
@@ -314,7 +314,7 @@ From then on `update` merges new releases in (below). `fixup [<branch>...]` appl
 the PPA-branch packaging adjustments — gbp.conf's `debian-branch` /
 `debian-tag` and the salsa-ci.yml preset, the same ones the `merge`
 stage makes for a new branch — to **existing** branches, to repair
-ones set up before (or outside) dbranch. On the Debian packaging
+ones set up before (or outside) `dbranch`. On the Debian packaging
 branch it writes `debian/salsa-ci.yml` and, for a repository packaged
 from upstream's git, gbp.conf's `upstream-branch` — the name of
 upstream's own mainline, which gbp otherwise looks for under the
@@ -392,7 +392,7 @@ rebuild it without checking it out.
 **Which remote.** Each target branch is pushed to, and has its CI
 configured on, its own remote — not necessarily `origin`, which in a
 team project the rebuilder may not control while the rebuild branch
-lives on a fork. dbranch resolves it per branch: `--remote <name>` if
+lives on a fork. `dbranch` resolves it per branch: `--remote <name>` if
 given; else the remote the branch pushes to or tracks; else the one
 remote already holding `<remote>/<branch>`; else the only configured
 remote. When several remotes could hold a new branch it asks which (a
@@ -454,7 +454,7 @@ Like `rpmbuild`'s build stages, `--stage` selects what to run
   goes to `dput`'s default target (the Debian archive) — no
   `--ppa`/`--upload-target` needed (only PPA branches require one) —
   or to a Debusine personal repository with `--debusine <name>`. Before
-  a Debusine upload dbranch checks that the workspace
+  a Debusine upload `dbranch` checks that the workspace
   `r-<name>-<project>` exists (dput cannot create one) and, if not,
   offers to create it the way the [Debusine
   wiki](https://wiki.debian.org/DebusineDebianNet#Repositories)
@@ -464,7 +464,7 @@ Like `rpmbuild`'s build stages, `--stage` selects what to run
   it stops and prints those commands instead. A
   proposed-update must be run on a **Debian host** (`gbp dch --stable`
   needs a newer gbp, and the stable chroot / archive upload are
-  Debian-only); dbranch hard-fails early otherwise, except under
+  Debian-only); `dbranch` hard-fails early otherwise, except under
   `--dry-run`.
 
   **Debian backports:** when the target is a
@@ -586,18 +586,18 @@ Like `rpmbuild`'s build stages, `--stage` selects what to run
   resolves from what it already has. Everywhere else it is included
   (`-sa`): a PPA, a dput host such as `mentors`, a Debusine personal
   repository. None of those can fall back on that pool, and the rebuild
-  versions dbranch generates reuse the upstream version, so dpkg would
+  versions `dbranch` generates reuse the upstream version, so dpkg would
   otherwise leave the tarball out. The flag is always in the narrated
   command, so you can see which one a run chose.
 - **`build`** — `pbuilder-dist <codename> ../<dsc>` — scratch-build
   the source package in the codename's chroot.
 
   `build` and `upload` consume what `source` produced. When `source`
-  isn't part of the same run, dbranch checks the file first: if it was
+  isn't part of the same run, `dbranch` checks the file first: if it was
   built before the current commit — or, for an upload, offers no orig
   tarball where one is needed — it offers to rerun `source` (default
   **yes**), and going ahead without it uses what is on disk. If it is
-  missing altogether, dbranch instead offers to build it (default
+  missing altogether, `dbranch` instead offers to build it (default
   **no**) and otherwise stops, naming the stage to run. `--yes` accepts
   all of these, a non-interactive run takes the default (so a missing
   source package fails), and `--dry-run` skips the check.
@@ -623,7 +623,7 @@ Like `rpmbuild`'s build stages, `--stage` selects what to run
   --hostname <host> projects/<group%2Frepo>`): Salsa
   only runs the file when that setting points at it, and a project
   that never had the file has it unset, so the push would start no
-  pipeline and setting it afterwards needs a re-push. If unset, dbranch
+  pipeline and setting it afterwards needs a re-push. If unset, `dbranch`
   offers to set it (`glab api --hostname <host> -X PUT projects/<id>
   -f ci_config_path=debian/salsa-ci.yml`, needs Maintainer; `-y` sets it
   unasked, a non-interactive run only warns with the command). A path
@@ -635,18 +635,18 @@ Like `rpmbuild`'s build stages, `--stage` selects what to run
   branch has an upstream on that remote, which the first push sets; a
   plain `git push` after that), then
   (unless `--nowait`)
-  watch the pushed commit's GitLab CI pipeline to completion. dbranch
+  watch the pushed commit's GitLab CI pipeline to completion. `dbranch`
   polls `glab ci list -R <remote-url> --sha <commit> -F json`,
   targeting the **exact commit** rather than the branch — so it can't
   accidentally report the *previous* commit's pipeline in the window
   after `git push` before GitLab has created the new one — and the
   branch's remote explicitly, rather than letting glab pick one. It
   waits until the pipeline finishes: a `failed`/`canceled` result
-  makes dbranch exit non-zero; `success`/`skipped`/`manual` pass; if
+  makes `dbranch` exit non-zero; `success`/`skipped`/`manual` pass; if
   no pipeline shows up within ~3 minutes it's treated as benign
   (nothing to watch). It also polls the pipeline's jobs and prints each
   one as it finishes (`✓ build source (build)`, `✗ … — failed`).
-  Before watching, dbranch checks `glab auth
+  Before watching, `dbranch` checks `glab auth
   status --hostname <host>` for that instance (glab stores a token per
   host) and fails early with the `glab auth login` command to run if
   you're not logged in. `--nowait` pushes without waiting; attach to a
@@ -675,7 +675,7 @@ Like `rpmbuild`'s build stages, `--stage` selects what to run
   both are pre-flighted before any work. Ubuntu PPA targets can't use
   it (Debusine hosts Debian suites only).
 
-  For a **PPA** target, dbranch first checks via the Launchpad API
+  For a **PPA** target, `dbranch` first checks via the Launchpad API
   (`curl … getPublishedSources`) whether the package is already in that
   PPA. If not — or the PPA name can't be verified — it asks to confirm
   before uploading (default **no**), to catch a wrong/typo'd `--ppa`. A
@@ -732,13 +732,13 @@ a PPA branch (a `~<codename>+<N>` suffix is stripped first).
   tutorial.
 - `--explain` **runs** the workflow but narrates each command and
   pauses for Enter before running it (Ctrl-C aborts), so you can step
-  through, learn it, or sanity-check a real run. After a step dbranch
+  through, learn it, or sanity-check a real run. After a step `dbranch`
   edits a file itself (the changelog conflict/normalization, the
   gbp.conf / salsa-ci.yml tweaks) it shows `git diff` of the change
   and pauses, so you see what it did before it's committed.
 - `--explain --dry-run` together is a pure walkthrough.
 - `--quiet` (`-q`) is the opposite end: it suppresses the tools'
-  output, leaving only dbranch's step headings, and replays a
+  output, leaving only `dbranch`'s step headings, and replays a
   command's output only if it fails. Mutually exclusive with
   `--explain`. **Caveat for `--stage build --quiet`:** `pbuilder-dist`
   runs under `sudo`, and `--quiet` captures the command's I/O — so a

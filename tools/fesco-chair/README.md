@@ -46,7 +46,7 @@ Forge; [docs/tokens.md](../../docs/tokens.md) lists what each needs.
 
 The `FORGEJO_TOKEN_FORGE_FEDORAPROJECT_ORG` and `FORGEJO_TOKEN`
 environment variables override the stored token (matching
-sandogasa-report's convention, so one env setup can serve both
+`sandogasa-report`'s convention, so one env setup can serve both
 tools).
 
 `votes` also needs a Kerberos ticket for `FEDORAPROJECT.ORG` (`fkinit -u

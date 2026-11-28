@@ -4,13 +4,13 @@ Package-of-interest tracker for Fedora, EPEL, and CentOS SIGs.
 
 Manages TOML-based inventories of packages that an organization
 tracks across distributions. Supports exporting to content-resolver
-YAML and hs-relmon manifest formats.
+YAML and `hs-relmon` manifest formats.
 
-poi-tracker is the **act** side of the inventory tooling: it
+`poi-tracker` is the **act** side of the inventory tooling: it
 curates the inventory itself (sync, prune, add/remove) and takes
 credentialed actions on Bugzilla (triaging, closing, and claiming
 bugs). Its read-only counterpart is
-[sandogasa-pkg-health](../sandogasa-pkg-health/), which **observes**
+[`sandogasa-pkg-health`](../sandogasa-pkg-health/), which **observes**
 the same inventories — periodic, credential-free health checks with
 persisted, incrementally-refreshed reports. Rule of thumb: anything
 that writes (to Bugzilla or the inventory) belongs here; anything
@@ -164,7 +164,7 @@ poi-tracker add systemd -i inventory.toml \
 ### Adopt orphaned packages
 
 The action counterpart to
-[sandogasa-pkg-health](../sandogasa-pkg-health/)'s orphaned flag:
+[`sandogasa-pkg-health`](../sandogasa-pkg-health/)'s orphaned flag:
 walk the inventory, find packages whose dist-git owner is the
 `orphan` sentinel user, show each one's orphaning reason, and take
 ownership via the same API as the web UI's "Take" button. An
@@ -232,7 +232,7 @@ email is the one every sandogasa tool shares for that Bugzilla, kept in
 `~/.config/sandogasa/config.toml` (over `/etc/sandogasa/config.toml`)
 as `[bugzilla."bugzilla.redhat.com"] email`: `config` offers it from
 there, or from another tool's config, and moves it there, offering to
-remove the copies other tools hold. An email in poi-tracker's own
+remove the copies other tools hold. An email in `poi-tracker`'s own
 `[bugzilla]` table is read first, and stays there when it differs from
 the shared one on purpose.
 Lookup order at runtime: `--api-key` flag → `BUGZILLA_API_KEY`
@@ -400,9 +400,9 @@ poi-tracker export hs-relmon -i inventory.toml \
 
 Existing manifest entries and their per-package overrides are
 preserved across re-exports. An `archived_builds` package gets
-`archived = true` written so hs-relmon can prune its stale CBS
+`archived = true` written so `hs-relmon` can prune its stale CBS
 builds; an `unshipped` package (gone, no builds) is dropped from
-the manifest entirely — hs-relmon has nothing to track for it
+the manifest entirely — `hs-relmon` has nothing to track for it
 (the inventory keeps the tombstone). Both are reconciled every
 export, so a revived package returns to normal tracking.
 
@@ -994,7 +994,7 @@ inventory.
 Some packages reliably need attention when a new upstream version
 appears — `python-django*` updates almost always fix CVEs, for
 instance. Mark them in the inventory with a `priority` field (or
-a workload-level `default_priority`), then have poi-tracker
+a workload-level `default_priority`), then have `poi-tracker`
 triage the auto-filed release-monitoring bugs by raising their
 Bugzilla priority:
 
@@ -1158,9 +1158,9 @@ track = "upstream"
 | `task` | package | Internal task/ticket |
 | `rpms` | package | Binary RPMs to track |
 | `arch_rpms` | package | Architecture-specific RPMs |
-| `track` | package | hs-relmon tracking branch |
+| `track` | package | `hs-relmon` tracking branch |
 | `repology_name` | package | Repology name override |
-| `distros` | package | hs-relmon distribution list |
+| `distros` | package | `hs-relmon` distribution list |
 | `file_issue` | package | File GitLab issues |
 | `priority` | package | Bugzilla priority for `triage-updates` (`unspecified`/`low`/`medium`/`high`/`urgent`) |
 | `retired_on` | package | Dist-git branches where the package is retired; written by `triage-retired --mark` |

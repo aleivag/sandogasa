@@ -7,7 +7,7 @@ them, would find free, and what each room holds.
 A calendar entry's location is free text, so one room appears under
 many names: `meeting-1@chat.fedoraproject.org`,
 `https://matrix.to/#/%23meeting-1:fedoraproject.org`, and the IRC
-channel it replaced, `fedora-meeting-1@irc.libera.chat`. timebook reads
+channel it replaced, `fedora-meeting-1@irc.libera.chat`. `timebook` reads
 them all as the room; a video call link or a city is not a shared room.
 Times are compared in UTC.
 

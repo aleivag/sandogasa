@@ -203,7 +203,7 @@ conventions in two settings: the default branch, which should be the
 newest release's Hyperscale branch rather than the `rawhide` or `c10s`
 the fork arrived with, and the merge method, which should be
 fast-forward so branch history stays linear: the same one `cbspkg
-sig-repo` sets, including an override in cbspkg's config
+sig-repo` sets, including an override in `cbspkg`'s config
 (`[sigs.hyperscale] merge_method` in `~/.config/cbspkg/config.toml`). `check-repos <manifest>`
 reads every manifest package's repo under `--gitlab-group` and reports
 what differs; `--apply` then asks per repo — `y` sets it, `s` (Enter)
@@ -758,7 +758,7 @@ reviewed (an NVR is recognized by its `.el` dist marker).
 - **Repology** ([repology.org](https://repology.org/)) for upstream
   versions, and for the stock versions `check-stock` and
   `prune-archived` compare with. When Repology refuses the network with
-  a bot check, hs-relmon says so once and carries on without them: the
+  a bot check, `hs-relmon` says so once and carries on without them: the
   CBS columns, and the fedrq ones, still show. A package tracked
   against Fedora or CentOS Stream still has its version to compare
   with, and its issue keeps the upstream row it had; one tracked

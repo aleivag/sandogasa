@@ -127,14 +127,14 @@ for has a Hyperscale release's version, the issue closed. `notify::plan` finds t
 before the write is confirmed, `notify::describe` shows them
 (`describe_styled` in color, for a terminal), and
 `notify::post` posts those whose build got there, once each. Proposed
-Updates' issues are the ones cpu-sig-tracker files per merge request;
-Hyperscale's are the `rfe::new-version` issues hs-relmon files per
+Updates' issues are the ones `cpu-sig-tracker` files per merge request;
+Hyperscale's are the `rfe::new-version` issues `hs-relmon` files per
 package. What the comments need from the package's git checkout comes
 through `notify::Checkout`, which the calling tool implements.
 `notify::one_line` puts an error or a command on one line, without
 backticks, for a code span in a comment.
 
-`issue_table` draws the version table hs-relmon puts in a Hyperscale
+`issue_table` draws the version table `hs-relmon` puts in a Hyperscale
 issue (`render`, with each release's rows from `hyperscale_rows`) and
 reads it back (`parse`). `notify::post` uses `refreshed` to redraw a
 release's rows once a build reached or left its `-testing` or
@@ -145,7 +145,7 @@ row and anything below the table as it was.
 ## Builds
 
 `builds::HubBuilds::fetch` reads builds from the hub for the dependency
-check (sandogasa-depcheck): each build's binary RPMs, then their
+check (`sandogasa-depcheck`): each build's binary RPMs, then their
 Provides and Requires as RPM writes them (`name >= version`), in three
 `multiCall`s for all builds together. Per binary name it keeps the RPM
 for the machine's architecture, else the `noarch` one, else the first,
