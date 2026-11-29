@@ -55,19 +55,19 @@ landed now offers each of its RHEL issues still open a comment saying
 the SIG retired its update, how the change reached stock (the merged
 MR by its title, or the stock commit or build that carries it; the MR
 is the one the tracking issue names, in whatever GitLab project, such
-as the pungi-centos compose configuration for mesa), where
-the SIG tracked it, and that the issue can be closed, with the
-person's `--notes` or `--notes-file` added. Each is shown in full and
-asked about at a terminal before anything is written, Enter posting
-it, and posted once the tracking issue is closed; restricted and
-resolved issues, ones already told, and a change only `--force` let
+as the pungi-centos compose configuration for mesa), where the SIG
+tracked it, and that the issue can be closed, with the person's
+`--notes` or `--notes-file` added. Each is shown in full and asked
+about at a terminal before anything is written, Enter posting it, and
+posted once the tracking issue is closed; restricted and resolved
+issues, ones already commented on, and a change only `--force` let
 through as landed get none, and `--yes` posts nothing to Jira. A
-second note on the tracking issue lists what each RHEL issue was
-told, quoted, or why it was not. The reason prompt was asked with
+second note on the tracking issue quotes each comment posted on a RHEL
+issue, or says why an issue got none. The reason prompt was asked with
 none of what `retire` had found shown, so the default had to be taken
-on trust; it now follows a summary of the MR (title, state, the day
-it merged), the SIG's and stock's builds, and what says the change is
-in stock, or why that does not count. `sandogasa-cbs` gains
+on trust; it now follows a summary of the MR (title, state, the day it
+merged), the SIG's and stock's builds, and what says the change is in
+stock, or why that does not count. `sandogasa-cbs` gains
 `rhel_jira::retired_comment` and `plan_retired`, and
 `rhel_jira::Skip::Resolved` for a resolved issue left alone. Resolves
 #303.
@@ -142,15 +142,15 @@ meets the same answers the keyring gives.
 ### cpu-sig-tracker ping announces a released Proposed Update on its RHEL issues
 
 `cpu-sig-tracker ping` announced a released build on the merge request
-and the tracking issue only, so a RHEL issue whose fix the SIG released
-by hand, without `cbspkg promote` (git 2.52.1 on 2026-11-13), was never
-told. `ping` now also offers the comment `cbspkg promote` posts on each
-RHEL issue the tracking issue names: the build, how to install it, and
-the tracking issue, shown in full before it is offered and with
-`--dry-run`. An issue whose comments already name the build, a
-restricted issue, and a run without a Jira token get none, and the
-report says why; a resolved issue is offered with no as the default,
-which `-y` takes. A failure posting is a warning.
+and the tracking issue only, so a RHEL issue whose fix the SIG
+released by hand, without `cbspkg promote` (git 2.52.1 on 2026-11-13),
+never got a comment. `ping` now also offers the comment `cbspkg
+promote` posts on each RHEL issue the tracking issue names: the build,
+how to install it, and the tracking issue, shown in full before it is
+offered and with `--dry-run`. An issue whose comments already name the
+build, a restricted issue, and a run without a Jira token get none,
+and the report says why; a resolved issue is offered with no as the
+default, which `-y` takes. A failure posting is a warning.
 
 `cpu-sig-tracker` now logs in to Jira through
 `sandogasa_jira::JiraClient::for_site` and runs on the shared
@@ -391,19 +391,19 @@ anonymous reader. It now reads them with the same key. Fixes #268.
 ### fedora-cve-triage selects a SIG's bugs by the group's name
 
 Clearing out a SIG's CVE bugs meant working out by hand which address
-Bugzilla knows the group by and passing it to `--cc` (#219). `run` takes
-`--sig GROUP,...`, which asks FASJSON for each group's mailing list, the
-address Fedora's dist-git Bugzilla sync puts on the bugs of the packages
-a group watches, and also selects the bugs assigned to it or with it in
-CC, besides those the config or other flags select. `--my-sigs` does the
-same for every group the user in `~/.fedora.upn` is in that is also a
-dist-git group, since only those watch packages (FAS groups such as
-`ambassadors` have mailing lists on no package's bugs), and claims bugs
-with that user's Bugzilla address from FASJSON when the config names
-none. The run lists each group with the address it resolved, and the
-groups left out for having no mailing list or for not being dist-git
-groups, before searching. Both need a Kerberos ticket, which the run
-offers to get at a terminal. Resolves #219.
+Bugzilla has for the group and passing it to `--cc` (#219). `run`
+takes `--sig GROUP,...`, which asks FASJSON for each group's mailing
+list, the address Fedora's dist-git Bugzilla sync puts on the bugs of
+the packages a group watches, and also selects the bugs assigned to it
+or with it in CC, besides those the config or other flags select.
+`--my-sigs` does the same for every group the user in `~/.fedora.upn`
+is in that is also a dist-git group, since only those watch packages
+(FAS groups such as `ambassadors` have mailing lists on no package's
+bugs), and claims bugs with that user's Bugzilla address from FASJSON
+when the config names none. The run lists each group with the address
+it resolved, and the groups left out for having no mailing list or for
+not being dist-git groups, before searching. Both need a Kerberos
+ticket, which the run offers to get at a terminal. Resolves #219.
 
 `sandogasa-fasjson` gains `FasjsonClient::group` and `user_groups`, a
 `FasGroup` model with the group's mailing list, and
@@ -430,10 +430,10 @@ and the dependency was left behind; it is removed. Fixes #260.
 A `cpu-sig-tracker jira` draft for an update fixing several CVEs asked
 NVD about them back to back, and the later requests could be refused,
 leaving those CVEs without NVD's rating and description (#242). Each
-CVE was looked up on its own, with a new NVD client that did not know
-the others had just asked, and the CVEs' lookups did not overlap, so a
-draft took as long as every CVE in turn. `status --refresh`, rating
-CVE lines again, did the same.
+CVE was looked up on its own, with a new NVD client that did not count
+the requests the others had just made, and the CVEs' lookups did not
+overlap, so a draft took as long as every CVE in turn. `status
+--refresh`, rating CVE lines again, did the same.
 
 A run now asks NVD through one client, which keeps NVD's pace of one
 request per 6 s between CVEs, and across issues in `status --refresh`,
@@ -449,8 +449,8 @@ server.
 A tracking issue filed for a CVE no source had rated yet got no
 `priority::` label, and never got one later (#241). zstd's two issues
 for CVE-2026-124851, filed the day it was published, said "not rated
-yet" on both CVE lines and had no priority: `file-issue` had nothing to
-take it from and no way to be told one, and `status --refresh` only
+yet" on both CVE lines and had no priority: `file-issue` had nothing
+to take it from and no option to set one, and `status --refresh` only
 wrote CVE lines into an issue that had none, so it never looked at the
 CVE again.
 
@@ -509,7 +509,7 @@ show the `curl` commands for each lookaside.
 
 `cbspkg upload-sources`, and `build` before it uploads, fetch the files
 the checkout lacks the same way. They used to run `centpkg sources`,
-which knows only CentOS Stream's lookaside, so a package following
+which reads only CentOS Stream's lookaside, so a package following
 Fedora could not have its files uploaded, and which reads the
 checked-out branch's `sources`, so the checkout was switched to the
 branch and back for it. Neither is needed now, and `cbspkg` no longer
@@ -565,7 +565,7 @@ the extra `--define`s with the rest of the command.
 
 ### cpu-sig-tracker says how to write the inventory it cannot find
 
-`status` and `ping` read `inventory.toml` unless told otherwise, and
+`status` and `ping` read `inventory.toml` unless given another file, and
 run where there is none they stopped at "failed to read
 inventory.toml: No such file or directory", with nothing to say that
 `dump-inventory` writes it (#238). They now name the command:
@@ -647,19 +647,21 @@ does.
 
 ### fedora-cve-triage reads a CVE from cve.org when NVD has no record
 
-When NVD refused a lookup twice, or had not copied a new CVE yet, every
-check passed the bug over for want of data, and the run could only say
-so at the end. Each CVE is now also looked up on cve.org, while NVD's
-pace is waited out, and when NVD gives no record cve.org's is read in
-its place: the description and the references, which is all the
-JavaScript, tool-name and fixed-version lookups start from. It has none
-of NVD's product data, so a check that needs the affected products
-still passes the bug over, as it does for a CVE NVD has not analyzed;
-the fixed-version prompt reads `NVD: no record; read from cve.org`, and
-the closing summary names the CVEs read this way after a refusal. After
-a refusal, bodhi-check passes the bug over too: NVD may hold the fixed
-versions it trusts over every other source, and did not say. A record cve.org marks rejected is not read in NVD's
-place, since its description is the withdrawal, not a vulnerability.
+When NVD refused a lookup twice, or had not copied a new CVE yet,
+every check passed the bug over for want of data, and the run could
+only say so at the end. Each CVE is now also looked up on cve.org,
+while NVD's pace is waited out, and when NVD gives no record cve.org's
+is read in its place: the description and the references, which is all
+the JavaScript, tool-name and fixed-version lookups start from. It has
+none of NVD's product data, so a check that needs the affected
+products still passes the bug over, as it does for a CVE NVD has not
+analyzed; the fixed-version prompt reads `NVD: no record; read from
+cve.org`, and the closing summary names the CVEs read this way after a
+refusal. After a refusal, bodhi-check passes the bug over too:
+bodhi-check takes NVD's fixed versions over every other source's, and
+a refusal leaves them unknown. A record cve.org marks rejected is not
+read in NVD's place, since its description is the withdrawal, not a
+vulnerability.
 
 `rejected-cve` also closes a bug whose CVE cve.org marks `REJECTED`
 while NVD still shows the record or does not answer, and the bug says
@@ -678,12 +680,12 @@ data.
 An answer with no record of the CVE is now kept on disk for an hour
 rather than a day, so the first run after that asks NVD again. Runs
 within the hour still reuse it, so `fedora-cve-triage`, run again over
-the bot's newest bugs, does not wait 6 s for each CVE NVD lacks (#244).
-Within a run the answer is remembered, so the checks do not each ask.
-This applies to every user of `NvdCache`: `fedora-cve-triage`,
-`cpu-sig-tracker` and `ebranch`.
+the bot's newest bugs, does not wait 6 s for each CVE NVD lacks
+(#244). Within a run the answer is kept in memory, so the checks do
+not each ask. This applies to every user of `NvdCache`:
+`fedora-cve-triage`, `cpu-sig-tracker` and `ebranch`.
 
-### sandogasa-cbs: telling a RHEL issue its Proposed Update is released
+### sandogasa-cbs: commenting on a RHEL issue that its Proposed Update is released
 
 New module `rhel_jira`, for `cbspkg` and `cpu-sig-tracker` (#156):
 the key from a Proposed Updates branch (`key_from_branch`), the
@@ -965,10 +967,10 @@ from the distributions' own repositories: one query per branch
 Stream) for every package of a run. Repology is still asked for the
 upstream versions, and for the Fedora and Stream ones when fedrq is
 not installed or cannot read a branch, and for a package Repology
-knows by another name that fedrq has no source package of (perf,
-tracked as `linux`). The columns keep Repology's
-names (`fedora_45`, `centos_stream_10`), so issue tables do not change
-for the source alone.
+lists under another name that fedrq has no source package of (perf,
+tracked as `linux`). The columns keep Repology's names (`fedora_45`,
+`centos_stream_10`), so issue tables do not change for the source
+alone.
 
 A package tracked against Fedora or CentOS Stream now has its issue
 filed and updated even when Repology refuses, and the update keeps the
