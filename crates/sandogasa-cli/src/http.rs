@@ -113,6 +113,13 @@ pub fn is_refusal(error: &str) -> bool {
     error.contains(REFUSAL)
 }
 
+/// Whether `error`, from [`ok`], [`json_ok`] or their blocking forms, is
+/// the service refusing the credential sent (HTTP 401), for a caller
+/// that says how to replace it rather than pass the status on.
+pub fn is_unauthorized(error: &str) -> bool {
+    error.contains(": HTTP 401 Unauthorized: ")
+}
+
 /// The error for a failed response: a refusal for a bot check, else
 /// `what` with the status and response body.
 fn failure(
@@ -192,6 +199,26 @@ pub fn blocking_json_ok<T: DeserializeOwned>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_credential_is_told_from_other_failures() {
+        let refused = failure(
+            reqwest::StatusCode::UNAUTHORIZED,
+            "https://gitlab.com/api/v4/user",
+            "application/json",
+            r#"{"message":"401 Unauthorized"}"#,
+            "GitLab GET https://gitlab.com/api/v4/user",
+        );
+        assert!(is_unauthorized(&refused), "{refused}");
+        let missing = failure(
+            reqwest::StatusCode::NOT_FOUND,
+            "https://gitlab.com/api/v4/projects/x",
+            "application/json",
+            r#"{"message":"401 Unauthorized"}"#,
+            "GitLab GET https://gitlab.com/api/v4/projects/x",
+        );
+        assert!(!is_unauthorized(&missing), "{missing}");
+    }
 
     #[test]
     fn a_bot_check_page_is_told_from_an_api_error() {

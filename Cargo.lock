@@ -2032,6 +2032,7 @@ dependencies = [
  "chrono",
  "mockito",
  "sandogasa-cli",
+ "sandogasa-config",
  "sandogasa-depcheck",
  "sandogasa-depfilter",
  "sandogasa-gitlab",

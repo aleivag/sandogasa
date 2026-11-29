@@ -131,6 +131,34 @@ pub fn gitlab_token() -> Option<String> {
     )
 }
 
+/// [`gitlab_token`], checked with GitLab before a run that comments on a
+/// tracking issue spends time building, so a token GitLab rejects
+/// (expired or revoked) is found then rather than once the build is
+/// done. At a terminal a rejected token can be replaced: the new one is
+/// saved as `config` saves it, unless the token came from
+/// `GITLAB_TOKEN`, which would still win next time, so then it is used
+/// for this run only. A rejected token that is kept, and one GitLab
+/// could not be asked about, are returned as they are, with a warning.
+pub fn checked_gitlab_token() -> Option<String> {
+    let base = gitlab_base();
+    let from_env = std::env::var("GITLAB_TOKEN").is_ok_and(|v| !v.is_empty());
+    let (token, save) = checked_token_with(gitlab_token(), &|token| {
+        sandogasa_cli::credential::validated_key_blocking("GitLab", "token", token, |t| {
+            sandogasa_gitlab::token_verdict(&base, t)
+        })
+    });
+    if save && let Some(new) = &token {
+        if from_env {
+            eprintln!(
+                "Using the new GitLab token for this run; GITLAB_TOKEN still holds the rejected one."
+            );
+        } else if let Err(e) = save_gitlab_token(new) {
+            eprintln!("warning: could not save the new GitLab token ({e}); using it for this run");
+        }
+    }
+    token
+}
+
 /// The RHEL Jira site: `sandogasa_cbs::rhel_jira::SITE`, or
 /// `CBSPKG_JIRA_BASE` (for testing against a local server).
 pub fn jira_site() -> String {
@@ -165,6 +193,41 @@ pub fn jira_credentials() -> (Option<String>, Option<String>) {
     }
     let token = sandogasa_config::secret::resolve(keyring(), Some("JIRA_TOKEN"), &entry, None);
     (email, token)
+}
+
+/// [`checked_gitlab_token`]'s check of `token` through `validate`
+/// ([`sandogasa_cli::credential::validated_key_blocking`] in a real
+/// run, which offers at a terminal to replace a refused one): the token
+/// to use, and whether to save it, which is only for a replacement
+/// GitLab took. A replacement refused too is not kept over the stored
+/// token.
+fn checked_token_with(
+    token: Option<String>,
+    validate: &dyn Fn(String) -> sandogasa_cli::credential::Checked,
+) -> (Option<String>, bool) {
+    let Some(token) = token else {
+        return (None, false);
+    };
+    let checked = validate(token.clone());
+    match (checked.key == token, checked.accepted) {
+        (false, true) => (Some(checked.key), true),
+        (false, false) => {
+            eprintln!("warning: the new GitLab token was refused too; not saving it.");
+            (Some(token), false)
+        }
+        (true, _) => (Some(token), false),
+    }
+}
+
+/// Save a replaced GitLab token where `config` would: the keyring, or
+/// the config file without one.
+fn save_gitlab_token(token: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let secret = gitlab_token_secret();
+    let cf = config_file();
+    let (_, before) = secret.saved(&cf, keyring(), false, &sandogasa_config::secret::never)?;
+    secret.save(&cf, keyring(), token.to_string(), &before)?;
+    eprintln!("{}", sandogasa_config::saved_line(cf.path()));
+    Ok(())
 }
 
 #[cfg(test)]
@@ -257,6 +320,49 @@ mod tests {
         keyring().store(&bare, "pat").unwrap();
         assert_eq!(jira_credentials(), (None, Some("pat".into())));
         keyring().clear(&bare).unwrap();
+    }
+
+    #[test]
+    fn only_a_replacement_gitlab_took_is_saved() {
+        use sandogasa_cli::credential::Checked;
+        let unasked = |_: String| -> Checked { panic!("no token to check") };
+        assert_eq!(checked_token_with(None, &unasked), (None, false));
+        // Taken, or refused and kept, or not judged: used as it is.
+        for accepted in [true, false] {
+            let kept = move |key: String| Checked { key, accepted };
+            assert_eq!(
+                checked_token_with(Some("old".into()), &kept),
+                (Some("old".into()), false)
+            );
+        }
+        // Replaced with one GitLab took: used, and saved.
+        let replaced = |_: String| Checked {
+            key: "new".into(),
+            accepted: true,
+        };
+        assert_eq!(
+            checked_token_with(Some("old".into()), &replaced),
+            (Some("new".into()), true)
+        );
+        // Replaced with one refused too: the stored token stays.
+        let mistyped = |_: String| Checked {
+            key: "typo".into(),
+            accepted: false,
+        };
+        assert_eq!(
+            checked_token_with(Some("old".into()), &mistyped),
+            (Some("old".into()), false)
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn a_replaced_token_is_saved_where_config_saves_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let _env = env(tmp.path(), "http://127.0.0.1:3");
+        save_gitlab_token("glpat-new").unwrap();
+        assert_eq!(gitlab_token().as_deref(), Some("glpat-new"));
+        keyring().clear(&gitlab_secret()).ok();
     }
 
     #[test]

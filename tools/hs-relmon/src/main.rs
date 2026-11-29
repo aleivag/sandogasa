@@ -1774,17 +1774,7 @@ fn configure_gitlab(args: &sandogasa_cli::ConfigArgs) -> Result<(), Box<dyn std:
     )?;
     let token =
         sandogasa_cli::credential::validated_key_blocking("GitLab", "token", existing, |token| {
-            match gitlab::validate_token(GITLAB_BASE, token) {
-                Ok(true) => sandogasa_cli::credential::KeyVerdict::Accepted("valid.".to_string()),
-                Ok(false) => {
-                    sandogasa_cli::credential::KeyVerdict::Refused("not accepted.".to_string())
-                }
-                // GitLab being unreachable says nothing about the token,
-                // and used to abort `configure` outright through a `?`.
-                Err(e) => {
-                    sandogasa_cli::credential::KeyVerdict::Unknown(format!("could not check: {e}"))
-                }
-            }
+            sandogasa_gitlab::token_verdict(GITLAB_BASE, token)
         })
         .key;
     if token.is_empty() {

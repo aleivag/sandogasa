@@ -42,15 +42,7 @@ fn run_inner(args: &sandogasa_cli::ConfigArgs) -> Result<(), Box<dyn std::error:
     let base = config::gitlab_base();
     let token =
         sandogasa_cli::credential::validated_key_blocking("GitLab", "token", have, |token| {
-            match sandogasa_gitlab::validate_token(&base, token) {
-                Ok(true) => sandogasa_cli::credential::KeyVerdict::Accepted("valid.".to_string()),
-                Ok(false) => {
-                    sandogasa_cli::credential::KeyVerdict::Refused("not accepted.".to_string())
-                }
-                Err(e) => {
-                    sandogasa_cli::credential::KeyVerdict::Unknown(format!("could not check: {e}"))
-                }
-            }
+            sandogasa_gitlab::token_verdict(&base, token)
         })
         .key;
     if token.is_empty() {

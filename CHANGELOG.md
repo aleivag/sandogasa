@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### cbspkg build checks the GitLab token before building
+
+After `cbspkg build` built iperf3-3.22-1.hs.el10, it printed "warning:
+cannot read CentOS/Hyperscale/rpms/iperf3's tracking issues (GitLab
+GET …: HTTP 401 Unauthorized: …); no comment will be posted", and the
+build's comment on the tracking issue was never posted. A missing
+token was reported with what to do, but one that was set and that
+GitLab rejected (expired or revoked) showed up only as an HTTP status
+inside a warning. A build that comments on its tracking issue now
+checks the token with GitLab first. At a terminal, a rejected token
+can be replaced, and the new one is saved as `cbspkg config` saves it
+(or, when it came from `GITLAB_TOKEN`, used for that run only); the
+build then goes on and comments with it. Wherever GitLab still rejects
+the token when `cbspkg` or `hs-relmon` reads, comments on, closes or
+relabels a tracking issue, the warning says so and how to replace it
+(``replace it with `cbspkg config --token gitlab.com` ``, or to change
+`GITLAB_TOKEN` when the token came from there), and an unposted
+comment is printed in full, as before. Fixes #252.
+
+`sandogasa-gitlab` gains `token_verdict`, the token check the
+`config` commands of `cbspkg`, `cpu-sig-tracker` and `hs-relmon` each
+carried a copy of, and `sandogasa-cli` gains `http::is_unauthorized`.
+
 ### A tool's `config` run without a terminal says it needs one
 
 Run without a terminal, such as from Claude Code's `!` prefix,

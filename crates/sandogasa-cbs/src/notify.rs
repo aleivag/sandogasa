@@ -373,6 +373,7 @@ fn find_issue(base: &str, token: Option<&str>, on: &Branch, nvrs: &[&str]) -> Op
         sig,
         package,
         branch,
+        tool,
         ..
     } = *on;
     // Which issues to read, and which of them is this branch's.
@@ -412,8 +413,9 @@ fn find_issue(base: &str, token: Option<&str>, on: &Branch, nvrs: &[&str]) -> Op
             None
         }
         Err(e) => {
+            let why = rejected_token(&e.to_string(), tool, base).unwrap_or_else(|| e.to_string());
             eprintln!(
-                "warning: cannot read {path}'s tracking issues ({e}); no comment will be posted"
+                "warning: cannot read {path}'s tracking issues ({why}); no comment will be posted"
             );
             None
         }
@@ -649,7 +651,7 @@ pub fn post(
             .closing
             .as_ref()
             .and_then(|c| done_note(c, &notice.issue_url, latest))
-            .filter(|_| close_as_done(&client, notice));
+            .filter(|_| close_as_done(&client, notice, base));
         let note = match &done_note {
             Some(para) => with_paragraph(&notice.note, para),
             None => notice.note.clone(),
@@ -659,7 +661,13 @@ pub fn post(
             Err(e) => {
                 eprintln!(
                     "{}",
-                    unposted(&notice.issue_url, done_note.is_some(), &e, &note)
+                    unposted(
+                        &notice.issue_url,
+                        done_note.is_some(),
+                        &rejected_token(&e.to_string(), notice.tool, base)
+                            .unwrap_or_else(|| e.to_string()),
+                        &note
+                    )
                 );
                 continue;
             }
@@ -671,7 +679,9 @@ pub fn post(
                 ..Default::default()
             };
             if let Err(e) = client.edit_issue(notice.iid, &update) {
-                eprintln!("warning: could not relabel {} ({e})", notice.issue_url);
+                let why = rejected_token(&e.to_string(), notice.tool, base)
+                    .unwrap_or_else(|| e.to_string());
+                eprintln!("warning: could not relabel {} ({why})", notice.issue_url);
             }
         }
         // An untag leaves the work item's status to the tracker, and an
@@ -1007,6 +1017,37 @@ fn with_paragraph(note: &str, paragraph: &str) -> String {
     }
 }
 
+/// What to say for `error` when it is GitLab refusing the token (HTTP
+/// 401), an expired or revoked one: that, and how to replace it. `None`
+/// for any other error, which is passed on as it is.
+fn rejected_token(error: &str, tool: &str, base: &str) -> Option<String> {
+    let from_env = std::env::var("GITLAB_TOKEN").is_ok_and(|v| !v.is_empty());
+    rejected_token_from(error, tool, base, from_env)
+}
+
+/// [`rejected_token`], given whether the token came from `GITLAB_TOKEN`,
+/// which every tool reads before its saved token: then a token saved
+/// with `tool`'s `config` would not be used, so the advice is to change
+/// the variable. Otherwise it is `config --token` for the instance at
+/// `base`, named as the keyring entry is (`SecretRef::for_url`: the host
+/// and port, without user info, lowercased).
+fn rejected_token_from(error: &str, tool: &str, base: &str, from_env: bool) -> Option<String> {
+    if !sandogasa_cli::http::is_unauthorized(error) {
+        return None;
+    }
+    let fix = if from_env {
+        "set GITLAB_TOKEN to a working one, or unset it to use the saved token".to_string()
+    } else {
+        let rest = base.split_once("://").map_or(base, |(_, r)| r);
+        let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+        let host = host.rsplit('@').next().unwrap_or(host).to_ascii_lowercase();
+        format!("replace it with `{tool} config --token {host}`")
+    };
+    Some(format!(
+        "GitLab rejected the token (HTTP 401), which may have expired or been revoked; {fix}"
+    ))
+}
+
 /// The warning for a comment that could not be posted, with the
 /// comment, so it can be posted by hand: commenting on a closed issue
 /// works. An issue `closed` just now has nothing else saying why.
@@ -1021,15 +1062,18 @@ fn unposted(issue_url: &str, closed: bool, error: &impl std::fmt::Display, note:
 
 /// Close the issue of `notice` and set it to Done, warning about each
 /// part that fails; whether it was closed. One left open is hs-relmon's
-/// to close at its next scan.
-fn close_as_done(client: &Client, notice: &Notice) -> bool {
+/// to close at its next scan. `base` is the GitLab instance, for the
+/// advice on a rejected token.
+fn close_as_done(client: &Client, notice: &Notice, base: &str) -> bool {
     let close = IssueUpdate {
         state_event: Some("close".to_string()),
         ..Default::default()
     };
     if let Err(e) = client.edit_issue(notice.iid, &close) {
+        let why =
+            rejected_token(&e.to_string(), notice.tool, base).unwrap_or_else(|| e.to_string());
         eprintln!(
-            "warning: could not close {} ({e}); hs-relmon closes it at its next scan",
+            "warning: could not close {} ({why}); hs-relmon closes it at its next scan",
             notice.issue_url
         );
         return false;
@@ -2088,6 +2132,40 @@ mod tests {
     fn an_unposted_comment_is_printed_to_post_by_hand() {
         let note = "Released.\n\n<!-- sandogasa:cbspkg -->";
         let closed = unposted("h2", true, &"HTTP 502", note);
+        // A rejected token says how to replace it; other errors pass on.
+        let refused = "GitLab POST https://gitlab.com/api/v4/projects/x/issues/1/notes: \
+                       HTTP 401 Unauthorized: {\"message\":\"401 Unauthorized\"}";
+        assert_eq!(
+            rejected_token_from(refused, "cbspkg", "https://gitlab.com/", false).as_deref(),
+            Some(
+                "GitLab rejected the token (HTTP 401), which may have expired or been \
+                 revoked; replace it with `cbspkg config --token gitlab.com`"
+            )
+        );
+        // From GITLAB_TOKEN, which wins over a saved one: change that.
+        assert_eq!(
+            rejected_token_from(refused, "cbspkg", "https://gitlab.com/", true).as_deref(),
+            Some(
+                "GitLab rejected the token (HTTP 401), which may have expired or been \
+                 revoked; set GITLAB_TOKEN to a working one, or unset it to use the saved token"
+            )
+        );
+        assert_eq!(
+            rejected_token_from("HTTP 502", "cbspkg", "https://gitlab.com", false),
+            None
+        );
+        // The instance is named as its keyring entry is, which
+        // `config --token` takes.
+        for base in [
+            "https://GitLab.Example.org",
+            "https://bot@gitlab.example.org:8443/x",
+        ] {
+            let hint = rejected_token_from(refused, "hs-relmon", base, false).unwrap();
+            let host = sandogasa_config::secret::SecretRef::for_url(base, "l")
+                .service()
+                .to_string();
+            assert!(hint.ends_with(&format!("--token {host}`")), "{hint}");
+        }
         assert!(
             closed.starts_with(
                 "warning: could not comment on h2 (HTTP 502); it was closed, \

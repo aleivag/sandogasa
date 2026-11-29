@@ -1468,6 +1468,29 @@ pub fn validate_token(base_url: &str, token: &str) -> Result<bool, Box<dyn std::
     Ok(resp.status().is_success())
 }
 
+/// What GitLab says about `token`, from `GET /api/v4/user`, for
+/// [`sandogasa_cli::credential::validated_key_blocking`]: taken; refused
+/// (401, or 403 for a token without the scope to read its user); or
+/// unknown when GitLab could not be asked or answered otherwise, which
+/// says nothing about the token.
+pub fn token_verdict(base_url: &str, token: &str) -> sandogasa_cli::credential::KeyVerdict {
+    use sandogasa_cli::credential::KeyVerdict;
+    let status = (|| -> Result<reqwest::StatusCode, Box<dyn std::error::Error>> {
+        sandogasa_cli::ensure_secure_url(base_url)?;
+        let client = build_http_client(token)?;
+        let url = format!("{}/api/v4/user", base_url.trim_end_matches('/'));
+        Ok(client.get(&url).send()?.status())
+    })();
+    match status {
+        Ok(s) if s.is_success() => KeyVerdict::Accepted("valid.".to_string()),
+        Ok(s) if s == reqwest::StatusCode::UNAUTHORIZED || s == reqwest::StatusCode::FORBIDDEN => {
+            KeyVerdict::Refused(format!("not accepted (HTTP {s})."))
+        }
+        Ok(s) => KeyVerdict::Unknown(format!("could not check: HTTP {s}")),
+        Err(e) => KeyVerdict::Unknown(format!("could not check: {e}")),
+    }
+}
+
 /// A project name returned by the GitLab group projects API.
 #[derive(Debug, Deserialize)]
 #[non_exhaustive]
@@ -1976,6 +1999,42 @@ pub fn project_releases(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_token_is_taken_refused_or_not_judged() {
+        use sandogasa_cli::credential::KeyVerdict;
+        let mut server = mockito::Server::new();
+        for (token, status) in [("good", 200), ("bad", 401), ("narrow", 403), ("down", 503)] {
+            server
+                .mock("GET", "/api/v4/user")
+                .match_header("PRIVATE-TOKEN", token)
+                .with_status(status)
+                .with_body("{}")
+                .create();
+        }
+        let base = server.url();
+        assert!(matches!(
+            token_verdict(&base, "good"),
+            KeyVerdict::Accepted(_)
+        ));
+        match token_verdict(&base, "bad") {
+            KeyVerdict::Refused(why) => assert_eq!(why, "not accepted (HTTP 401 Unauthorized)."),
+            _ => panic!("a 401 refuses the token"),
+        }
+        assert!(matches!(
+            token_verdict(&base, "narrow"),
+            KeyVerdict::Refused(_)
+        ));
+        // GitLab being down says nothing about the token.
+        match token_verdict(&base, "down") {
+            KeyVerdict::Unknown(why) => assert!(why.contains("503"), "{why}"),
+            _ => panic!("a 503 does not judge the token"),
+        }
+        match token_verdict("http://gitlab.example.com", "good") {
+            KeyVerdict::Unknown(why) => assert!(why.starts_with("could not check: "), "{why}"),
+            _ => panic!("an insecure URL is not asked"),
+        }
+    }
 
     const PROJECT: &str = r#"{"id": 42, "path_with_namespace": "michel/centos_rpms_rsync",
         "web_url": "https://gitlab.example.com/michel/centos_rpms_rsync",

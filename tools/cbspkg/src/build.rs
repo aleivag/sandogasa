@@ -519,7 +519,12 @@ fn run_inner(args: &BuildArgs) -> Result<(), Box<dyn std::error::Error>> {
     // confirmed: with a stand-in for each build's NVR, until its task
     // names it.
     let base = crate::config::gitlab_base();
-    let token = crate::config::gitlab_token();
+    // A build that comments checks the token first: GitLab rejecting it
+    // after a long build would leave the comment unposted.
+    let token = match tells && !args.dry_run {
+        true => crate::config::checked_gitlab_token(),
+        false => crate::config::gitlab_token(),
+    };
     let stand_ins: Vec<String> = checkout.collections.iter().map(stand_in).collect();
     let preview = if tells {
         ui.step("Find the tracking issue to update, through GitLab's API");
