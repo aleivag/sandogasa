@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### cpu-sig-tracker status lists released builds still in -testing
+
+A build released with plain `cbs tag-build` stays in `-testing` unless
+whoever released it also untags it, as `cbspkg promote` does, so the
+testing repository offered builds that were already released: on
+2026-11-28, seven Proposed Updates builds were in both tags, and
+`status` showed nothing amiss. It now lists each such build of the
+packages in scope after its table, an older one left behind a newer
+build included, with the `cbs untag-build` command
+that takes it out of `-testing`, for a person to run; `status` writes
+nothing to CBS. With `--json`, each row's `still_in_testing` names its
+package's. The SIG's build `status` judges a package by is now its
+newest in each tag by version, from the tag's full listing, rather
+than the one koji's `--latest` picks (the last tagged), and a tag koji
+cannot list is warned about rather than read as empty. Resolves #294.
+
 ### cpu-sig-tracker status --refresh sets the stage:: label from the SIG's build
 
 A build promoted with plain `cbs tag-build` rather than `cbspkg

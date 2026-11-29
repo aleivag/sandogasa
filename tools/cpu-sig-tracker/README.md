@@ -680,6 +680,17 @@ branch is built or the build is untagged. A build that
 cannot be checked is reported on standard error, its issue's line left
 as it is, and the table prints even when CBS cannot be asked.
 
+A build in both a release's `-release` and `-testing` tags, which a
+release made with plain `cbs` leaves (`cbspkg promote` untags it from
+`-testing`), is listed after the table with the `cbs untag-build`
+command that takes it out of `-testing`, for a person to run: `status`
+untags nothing. Every such build of the packages in scope is listed,
+whether or not a tracking issue in the run is for it, including a
+build left behind a newer one. With `--json`, each row's
+`still_in_testing` names its package's, so a package without a tracking
+issue in the run is listed in the text report only. A tag `koji`
+cannot list is warned about, rather than read as empty.
+
 ### `sync-updates`
 
 ```sh

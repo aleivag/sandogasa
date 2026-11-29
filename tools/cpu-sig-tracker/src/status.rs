@@ -16,7 +16,7 @@ use std::process::ExitCode;
 
 use sandogasa_cbs::Stage;
 use sandogasa_fedrq::Fedrq;
-use sandogasa_koji::{TaggedBuild, list_tagged, parse_nvr};
+use sandogasa_koji::{list_tagged, parse_nvr};
 use sandogasa_rpmvercmp::compare_evr;
 
 use crate::dump_inventory::proposed_updates_tag;
@@ -113,6 +113,10 @@ pub struct Row {
     /// Currently-tagged NVR in the proposed_updates `-testing` tag.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proposed_updates_testing_nvr: Option<String>,
+    /// The package's builds tagged in `-release` and still in
+    /// `-testing`, which releasing with plain `cbs` leaves there (#294).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub still_in_testing: Vec<String>,
     /// Current CentOS Stream NVR for the same release.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stream_nvr: Option<String>,
@@ -145,8 +149,8 @@ fn landed_suggestion(l: &crate::landed::Landed) -> Option<&'static str> {
 }
 
 pub fn run(args: &StatusArgs) -> ExitCode {
-    match build_rows(args) {
-        Ok(rows) => {
+    match build_report(args) {
+        Ok((rows, stale)) => {
             if args.json {
                 match serde_json::to_string_pretty(&rows) {
                     Ok(j) => println!("{j}"),
@@ -157,6 +161,7 @@ pub fn run(args: &StatusArgs) -> ExitCode {
                 }
             } else {
                 print_human(&rows);
+                print!("{}", stale_testing(&stale));
             }
             ExitCode::SUCCESS
         }
@@ -167,7 +172,26 @@ pub fn run(args: &StatusArgs) -> ExitCode {
     }
 }
 
+/// A build tagged in `-release` and still in `-testing`, and the
+/// `-testing` tag it is in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StillInTesting {
+    pub nvr: String,
+    pub testing_tag: String,
+}
+
+/// [`build_report`]'s rows alone, for the tests that only read those.
+#[cfg(test)]
 pub(crate) fn build_rows(args: &StatusArgs) -> Result<Vec<Row>, Box<dyn std::error::Error>> {
+    build_report(args).map(|(rows, _)| rows)
+}
+
+/// [`build_rows`], and every build of the packages in scope that is in
+/// both a `-release` and its `-testing` tag, whether or not a tracking
+/// issue in the run is for it.
+pub(crate) fn build_report(
+    args: &StatusArgs,
+) -> Result<(Vec<Row>, Vec<StillInTesting>), Box<dyn std::error::Error>> {
     let inventory =
         crate::dump_inventory::load_inventory(&args.inventory, args.release.as_deref())?;
 
@@ -196,6 +220,7 @@ pub(crate) fn build_rows(args: &StatusArgs) -> Result<Vec<Row>, Box<dyn std::err
     };
 
     let mut rows: Vec<Row> = Vec::new();
+    let mut stale: Vec<StillInTesting> = Vec::new();
     // Each project's labels, read once for the run, for the stage
     // labels a refresh sets (the c9s and c10s issues share a project).
     let mut label_names: HashMap<String, Result<Vec<String>, String>> = HashMap::new();
@@ -241,14 +266,46 @@ pub(crate) fn build_rows(args: &StatusArgs) -> Result<Vec<Row>, Box<dyn std::err
         if args.verbose {
             eprintln!("[cpu-sig-tracker] fetching proposed_updates tag for {release}");
         }
-        let pu_nvrs = fetch_proposed_updates_nvrs(release, args.verbose);
+        let released = proposed_updates_tag(release)
+            .map(|t| fetch_tag_builds(&t))
+            .unwrap_or_else(|e| {
+                eprintln!("warning: {e}; skipping proposed_updates NVR lookup");
+                Vec::new()
+            });
+        let pu_nvrs = newest_by_name(&released);
 
         // A build only in -testing is the SIG's build as much as one
         // in -release: it is in the testing repository.
         if args.verbose {
             eprintln!("[cpu-sig-tracker] fetching testing tag for {release}");
         }
-        let testing_nvrs = fetch_proposed_updates_testing_nvrs(release, args.verbose);
+        let testing_tag = crate::dump_inventory::proposed_updates_testing_tag(release);
+        let testing = match &testing_tag {
+            Ok(t) => fetch_tag_builds(t),
+            Err(e) => {
+                eprintln!("warning: {e}; skipping testing-tag NVR lookup");
+                Vec::new()
+            }
+        };
+        let testing_nvrs = newest_by_name(&testing);
+        // Released builds left in -testing: every one for the rows, those
+        // of the packages in scope for the report.
+        let in_both = both_tags(&released, &testing);
+        if let Ok(tag) = &testing_tag {
+            stale.extend(
+                in_both
+                    .iter()
+                    .filter(|nvr| {
+                        package_filter.as_ref().is_none_or(|f| {
+                            parse_nvr(nvr).is_some_and(|(name, _, _)| f.contains(name))
+                        })
+                    })
+                    .map(|nvr| StillInTesting {
+                        nvr: nvr.clone(),
+                        testing_tag: tag.clone(),
+                    }),
+            );
+        }
 
         if args.verbose {
             eprintln!("[cpu-sig-tracker] fetching Stream NVRs for {release}");
@@ -639,6 +696,11 @@ pub(crate) fn build_rows(args: &StatusArgs) -> Result<Vec<Row>, Box<dyn std::err
                 jira_resolved,
                 proposed_updates_nvr: pu_nvr,
                 proposed_updates_testing_nvr: testing_nvr,
+                still_in_testing: in_both
+                    .iter()
+                    .filter(|nvr| parse_nvr(nvr).is_some_and(|(name, _, _)| name == package))
+                    .cloned()
+                    .collect(),
                 stream_nvr,
                 suggestion,
                 landed: landed_note,
@@ -649,7 +711,35 @@ pub(crate) fn build_rows(args: &StatusArgs) -> Result<Vec<Row>, Box<dyn std::err
     }
 
     rows.sort_by(|a, b| a.release.cmp(&b.release).then(a.package.cmp(&b.package)));
-    Ok(rows)
+    Ok((rows, stale))
+}
+
+/// The builds in both `released` and `testing`, sorted.
+fn both_tags(released: &[String], testing: &[String]) -> Vec<String> {
+    let released: std::collections::HashSet<&String> = released.iter().collect();
+    let mut both: Vec<String> = testing
+        .iter()
+        .filter(|nvr| released.contains(nvr))
+        .cloned()
+        .collect();
+    both.sort();
+    both
+}
+
+/// The report's section on released builds still in `-testing`, with
+/// the command that untags each, for a person to run: `status` reports,
+/// and a write to CBS is confirmed by whoever makes it (`cbspkg
+/// promote` untags what it releases). Empty when there are none.
+fn stale_testing(stale: &[StillInTesting]) -> String {
+    if stale.is_empty() {
+        return String::new();
+    }
+    let mut out =
+        String::from("\nReleased but still in -testing; to untag them from -testing:\n\n");
+    for s in stale {
+        out.push_str(&format!("  cbs untag-build {} {}\n", s.testing_tag, s.nvr));
+    }
+    out
 }
 
 /// The SIG's newest build of a package: the one in `-testing` when it
@@ -1761,7 +1851,7 @@ pub(crate) fn fetch_proposed_updates_testing_nvrs(
 
 fn fetch_koji_nvrs(tag: &str, verbose: bool) -> HashMap<String, String> {
     match list_tagged(tag, Some(KOJI_PROFILE), None) {
-        Ok(builds) => nvr_map_by_name(&builds),
+        Ok(builds) => newest_by_name(&builds.into_iter().map(|b| b.nvr).collect::<Vec<_>>()),
         Err(e) => {
             if verbose {
                 eprintln!("warning: koji list-tagged {tag} failed: {e}");
@@ -1771,13 +1861,35 @@ fn fetch_koji_nvrs(tag: &str, verbose: bool) -> HashMap<String, String> {
     }
 }
 
-/// Convert a list of tagged builds into a `name → nvr` map
-/// suitable for per-package lookup.
-fn nvr_map_by_name(builds: &[TaggedBuild]) -> HashMap<String, String> {
-    let mut map = HashMap::new();
-    for b in builds {
-        if let Some((name, _, _)) = parse_nvr(&b.nvr) {
-            map.insert(name.to_string(), b.nvr.clone());
+/// Every build in `tag`, not only each package's latest, so a build
+/// left behind a newer one is seen; none, with a warning, when koji
+/// cannot list it, as an empty tag would otherwise read as one.
+fn fetch_tag_builds(tag: &str) -> Vec<String> {
+    match sandogasa_koji::list_tagged_nvrs(tag, Some(KOJI_PROFILE)) {
+        Ok(nvrs) => nvrs,
+        Err(e) => {
+            eprintln!("warning: koji list-tagged {tag} failed: {e}");
+            Vec::new()
+        }
+    }
+}
+
+/// Each package's newest build among `nvrs`, by version, not by the
+/// order koji lists them in.
+fn newest_by_name(nvrs: &[String]) -> HashMap<String, String> {
+    let mut map: HashMap<String, String> = HashMap::new();
+    for nvr in nvrs {
+        let Some((name, version, release)) = parse_nvr(nvr) else {
+            continue;
+        };
+        let newer = map.get(name).is_none_or(|kept| {
+            parse_nvr(kept).is_none_or(|(_, v, r)| {
+                compare_evr(&format!("{version}-{release}"), &format!("{v}-{r}"))
+                    == std::cmp::Ordering::Greater
+            })
+        });
+        if newer {
+            map.insert(name.to_string(), nvr.clone());
         }
     }
     map
@@ -2084,6 +2196,7 @@ mod tests {
             jira_resolved: false,
             proposed_updates_nvr: released.map(String::from),
             proposed_updates_testing_nvr: testing.map(String::from),
+            still_in_testing: vec![],
             stream_nvr: None,
             suggestion: "in-progress",
             landed: None,
@@ -2923,25 +3036,62 @@ mod tests {
     }
 
     #[test]
-    fn nvr_map_by_name_uses_parsed_name_as_key() {
-        let builds = vec![
-            TaggedBuild {
-                nvr: "xz-5.4-1.el10".to_string(),
-                tag: "t".to_string(),
-                owner: "u".to_string(),
-            },
-            TaggedBuild {
-                nvr: "yum-utils-4.0-1.el10".to_string(),
-                tag: "t".to_string(),
-                owner: "u".to_string(),
-            },
-        ];
-        let map = nvr_map_by_name(&builds);
+    fn each_package_keeps_its_newest_build_by_version() {
+        let builds: Vec<String> = [
+            "xz-5.4-1.el10",
+            "yum-utils-4.0-1.el10",
+            // Whatever order they come in, the version decides.
+            "blktrace-1.3.0-10~proposed.el10",
+            "blktrace-1.3.0-9~proposed.el10",
+        ]
+        .map(String::from)
+        .to_vec();
+        let map = newest_by_name(&builds);
         assert_eq!(map.get("xz").map(String::as_str), Some("xz-5.4-1.el10"));
         assert_eq!(
             map.get("yum-utils").map(String::as_str),
             Some("yum-utils-4.0-1.el10")
         );
+        assert_eq!(
+            map.get("blktrace").map(String::as_str),
+            Some("blktrace-1.3.0-10~proposed.el10")
+        );
+    }
+
+    #[test]
+    fn a_released_build_left_in_testing_is_reported_with_its_untag_command() {
+        let released: Vec<String> = ["cmake-3.30.5-3~proposed.el10", "git-2.52.1-1~proposed.el10"]
+            .map(String::from)
+            .to_vec();
+        let testing: Vec<String> = [
+            "git-2.52.1-1~proposed.el10",
+            "cmake-3.30.5-3~proposed.el10",
+            "xz-5.6.4-1~proposed.el10",
+        ]
+        .map(String::from)
+        .to_vec();
+        let both = both_tags(&released, &testing);
+        assert_eq!(
+            both,
+            ["cmake-3.30.5-3~proposed.el10", "git-2.52.1-1~proposed.el10"]
+        );
+        let tag = "proposed_updates10s-packages-main-testing";
+        let stale: Vec<StillInTesting> = both
+            .into_iter()
+            .map(|nvr| StillInTesting {
+                nvr,
+                testing_tag: tag.into(),
+            })
+            .collect();
+        assert_eq!(
+            stale_testing(&stale),
+            "\nReleased but still in -testing; to untag them from -testing:\n\n\
+             \x20 cbs untag-build proposed_updates10s-packages-main-testing \
+             cmake-3.30.5-3~proposed.el10\n\
+             \x20 cbs untag-build proposed_updates10s-packages-main-testing \
+             git-2.52.1-1~proposed.el10\n"
+        );
+        assert_eq!(stale_testing(&[]), "");
     }
 
     #[test]
@@ -2956,6 +3106,7 @@ mod tests {
             jira_resolved: false,
             proposed_updates_nvr: None,
             proposed_updates_testing_nvr: Some("git-2.52.1-1~proposed.el10".into()),
+            still_in_testing: vec![],
             stream_nvr: None,
             suggestion: "in-testing",
             landed: None,
@@ -3010,6 +3161,7 @@ mod tests {
             jira_resolved: true,
             proposed_updates_nvr: None,
             proposed_updates_testing_nvr: None,
+            still_in_testing: vec![],
             stream_nvr: None,
             suggestion: "untag-candidate",
             landed: None,
@@ -3037,6 +3189,7 @@ mod tests {
             jira_resolved: false,
             proposed_updates_nvr: None,
             proposed_updates_testing_nvr: None,
+            still_in_testing: vec![],
             stream_nvr: None,
             suggestion: "in-progress",
             landed: None,
@@ -3066,6 +3219,7 @@ mod tests {
             jira_resolved: true,
             proposed_updates_nvr: None,
             proposed_updates_testing_nvr: None,
+            still_in_testing: vec![],
             stream_nvr: None,
             suggestion: "—",
             landed: None,
@@ -3087,6 +3241,7 @@ mod tests {
             jira_resolved: false,
             proposed_updates_nvr: None,
             proposed_updates_testing_nvr: None,
+            still_in_testing: vec![],
             stream_nvr: None,
             suggestion: "no-jira",
             landed: None,
@@ -3118,12 +3273,9 @@ packages = ["PackageKit"]
 name = "PackageKit"
 "#;
 
+    /// `koji list-tagged --quiet`'s line for `nvr` in `tag`.
     fn koji_list_tagged_output(nvr: &str, tag: &str) -> String {
-        format!(
-            "Build                                                    Tag                                          Built by\n\
-             -------                                                  -----                                        --------\n\
-             {nvr}    {tag}    alice\n",
-        )
+        format!("{nvr}    {tag}    alice\n")
     }
 
     #[test]
@@ -3172,13 +3324,23 @@ name = "PackageKit"
         install_fake_bin(
             dir.path(),
             "koji",
-            &[(
-                "list-tagged --latest -- proposed_updates10s-packages-main-release",
-                &koji_list_tagged_output(
-                    "PackageKit-1.2.8-9~proposed.el10",
-                    "proposed_updates10s-packages-main-release",
+            &[
+                (
+                    "list-tagged --quiet -- proposed_updates10s-packages-main-release",
+                    &koji_list_tagged_output(
+                        "PackageKit-1.2.8-9~proposed.el10",
+                        "proposed_updates10s-packages-main-release",
+                    ),
                 ),
-            )],
+                // Released, and still in -testing.
+                (
+                    "list-tagged --quiet -- proposed_updates10s-packages-main-testing",
+                    &koji_list_tagged_output(
+                        "PackageKit-1.2.8-9~proposed.el10",
+                        "proposed_updates10s-packages-main-testing",
+                    ),
+                ),
+            ],
         );
         install_fake_bin(
             dir.path(),
@@ -3212,7 +3374,16 @@ name = "PackageKit"
             no_unbuilt: true,
             verbose: false,
         };
-        let rows = build_rows(&args).expect("build_rows");
+        let (rows, stale) = build_report(&args).expect("build_report");
+        let left = "PackageKit-1.2.8-9~proposed.el10".to_string();
+        assert_eq!(
+            stale,
+            [StillInTesting {
+                nvr: left.clone(),
+                testing_tag: "proposed_updates10s-packages-main-testing".into(),
+            }]
+        );
+        assert_eq!(rows[0].still_in_testing, [left]);
 
         assert_eq!(rows.len(), 1);
         let r = &rows[0];
@@ -3231,6 +3402,13 @@ name = "PackageKit"
         // pu (1.2.8-9~proposed) is newer than stream (1.2.8-8)
         // so rebase wouldn't fire; JIRA open → in-progress.
         assert_eq!(r.suggestion, "in-progress");
+        // Out of scope, a package's builds are not reported.
+        let only_xz = StatusArgs {
+            packages: vec!["xz".into()],
+            ..args
+        };
+        let (rows, stale) = build_report(&only_xz).expect("build_report");
+        assert!(rows.is_empty() && stale.is_empty());
     }
 
     #[test]
@@ -3353,7 +3531,7 @@ name = "PackageKit"
             "koji",
             &[
                 (
-                    "list-tagged --latest -- proposed_updates10s-packages-main-release",
+                    "list-tagged --quiet -- proposed_updates10s-packages-main-release",
                     &koji_list_tagged_output(
                         "xz-5.6.4-1~proposed.el10",
                         "proposed_updates10s-packages-main-release",
