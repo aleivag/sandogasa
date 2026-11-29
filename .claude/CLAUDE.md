@@ -309,6 +309,19 @@ releases and the tracker to the maintainers. In particular:
     no), and never fires in `--json` mode or when stdin isn't a
     terminal, where runs keep warning and continuing, or failing with
     the remedy.
+- **A command that reports on shared state expects steps done by
+  hand or with another tool, and shows what is inconsistent with the
+  command that fixes it.** Shared state is CBS tags, tracking issues,
+  labels and uploads.
+  - Check the state the tool's own steps would have left, not only
+    whether the tool ran them.
+  - A report writes nothing: it prints the fixing command, such as
+    `cbs untag-build` or `cpu-sig-tracker untag`, for a person to run.
+    The command that writes asks for its own confirmation.
+  - Background: a release with plain `cbs tag-build` left seven builds
+    in `-testing` unnoticed (#294); c10s mesa landed in stock but was
+    never untagged or retired (#301); `stage::` labels stayed at
+    testing after a promote outside `cbspkg` (#293).
 - **A field the tool can derive from evidence it already has is filled
   from that evidence, and an explicit value that disagrees is
   confirmed.**
