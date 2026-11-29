@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Release notes credit contributors and issue reporters
+
+The release notes named nobody but the maintainer: v0.23.1 shipped
+Ben Beasley's clap_mangen 0.3 update (#12) without a word, and the
+issues Davide Cavalca filed were fixed release after release without
+credit. `make contributors` now lists, since the previous tag, the
+authors of the commits a release ships and the people who filed the
+issues it closes, the maintainer and bots left out, one entry per
+person, with first contributions marked; RELEASING.md puts the list
+in the tag message, which is the release page's body. Resolves #251.
+
 ### cpu-sig-tracker reads an NVD API key
 
 `cpu-sig-tracker` never read an NVD API key, so its CVE lookups were

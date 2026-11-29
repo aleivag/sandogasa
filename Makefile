@@ -127,6 +127,14 @@ check-names: ## Check that tool and crate names are in backticks in the docs
 check-names-test: ## Test check-names's script
 	python3 -B -m unittest discover -s scripts/names
 
+.PHONY: contributors
+contributors: ## List who contributed since the last tag, for the tag message (needs gh)
+	python3 -B scripts/contributors/contributors.py
+
+.PHONY: contributors-test
+contributors-test: ## Test the contributors script
+	python3 -B -m unittest discover -s scripts/contributors
+
 .PHONY: check-deprecated
 check-deprecated: ## Fail on deprecated API use, with all features on
 	./scripts/check-deprecated.sh
@@ -172,6 +180,7 @@ check: ## Everything a pull request should pass
 	$(MAKE) trajectory-test
 	$(MAKE) check-guidelines-test
 	$(MAKE) check-names-test
+	$(MAKE) contributors-test
 	$(MAKE) packaging-test
 
 .PHONY: release-checks
