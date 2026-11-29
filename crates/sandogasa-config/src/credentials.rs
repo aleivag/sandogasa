@@ -222,6 +222,11 @@ pub const SERVICES: &[Service] = &[
         all: &["an API key"],
         uses: &[
             Use {
+                tool: "cpu-sig-tracker",
+                needs: "an API key",
+                why: "rates and describes the CVEs its issues fix from NVD, among other sources",
+            },
+            Use {
                 tool: "ebranch",
                 needs: "an API key",
                 why: "check-update judges CVE bugs by their NVD records",

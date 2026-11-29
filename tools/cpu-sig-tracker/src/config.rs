@@ -8,6 +8,11 @@ use serde::{Deserialize, Serialize};
 pub struct Config {
     pub gitlab: Option<GitlabConfig>,
     pub jira: Option<JiraConfig>,
+    /// `[nvd]`: an API key lifts NVD's pace from one request per 6 s to
+    /// one per 0.6 s, for the CVE lookups of `jira`, `file-issue` and
+    /// `status --refresh`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nvd: Option<NvdConfig>,
     /// Where `import` looks for, and clones, package checkouts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkouts: Option<CheckoutsConfig>,
@@ -31,6 +36,15 @@ pub struct GitlabConfig {
     /// Empty when the token is in the keyring (#79).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub access_token: String,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct NvdConfig {
+    /// Empty when there is none, or when it is in the keyring (#79);
+    /// `-` (`sandogasa_config::secret::OFF`) when it is turned off for
+    /// this tool, which is never sent to NVD.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub api_key: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

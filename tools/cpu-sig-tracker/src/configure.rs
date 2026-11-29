@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! `config` subcommand — interactively set up GitLab and JIRA
-//! credentials: the tokens in the desktop keyring when there is one,
+//! credentials, and an optional NVD API key: the secrets in the desktop
+//! keyring when there is one,
 //! the rest in `~/.config/cpu-sig-tracker/config.toml`.
 
 use std::process::ExitCode;
@@ -9,7 +10,7 @@ use std::process::ExitCode;
 use sandogasa_config::identity;
 use sandogasa_config::secret::{self, Before};
 
-use crate::config::{self, Config, GitlabConfig, JiraConfig};
+use crate::config::{self, Config, GitlabConfig, JiraConfig, NvdConfig};
 use crate::utils::{gitlab_base, jira_base};
 
 const TOOL: &str = "cpu-sig-tracker";
@@ -31,8 +32,9 @@ pub fn run(args: &sandogasa_cli::ConfigArgs) -> ExitCode {
 fn run_inner(args: &sandogasa_cli::ConfigArgs) -> Result<(), Box<dyn std::error::Error>> {
     let gitlab_host = crate::secrets::gitlab().service().to_string();
     let jira_host = crate::secrets::jira(None).service().to_string();
+    let nvd_host = crate::secrets::nvd().service().to_string();
     args.token
-        .check([gitlab_host.as_str(), jira_host.as_str()])?;
+        .check([gitlab_host.as_str(), jira_host.as_str(), nvd_host.as_str()])?;
     let keep = |host: &str| args.tokens_only() && !args.token.again(host);
     let (mut existing, before) = saved(args.all, &args.reenable());
     if let Some(g) = existing.gitlab.as_mut() {
@@ -40,6 +42,9 @@ fn run_inner(args: &sandogasa_cli::ConfigArgs) -> Result<(), Box<dyn std::error:
     }
     if let Some(j) = existing.jira.as_mut() {
         args.ask_anew(&jira_host, &mut j.access_token);
+    }
+    if let Some(n) = existing.nvd.as_mut() {
+        args.ask_anew(&nvd_host, &mut n.api_key);
     }
     let gitlab_token = match keep(&gitlab_host) {
         true => existing
@@ -65,7 +70,15 @@ fn run_inner(args: &sandogasa_cli::ConfigArgs) -> Result<(), Box<dyn std::error:
             .filter(|j| j.access_token != secret::OFF)
             .and_then(|j| config::jira_email(Some(j))),
     };
-    let mut cfg = to_save(gitlab_token, jira, existing.jira);
+    let nvd_key = match keep(&nvd_host) {
+        true => existing
+            .nvd
+            .as_ref()
+            .map(|n| n.api_key.clone())
+            .unwrap_or_default(),
+        false => prompt_nvd_key(existing.nvd.as_ref(), args.review_secret(&nvd_host))?,
+    };
+    let mut cfg = to_save(gitlab_token, jira, existing.jira, nvd_key);
     let path = config::config_path();
     let existed = path.exists();
     save(&mut cfg, &before)?;
@@ -84,10 +97,12 @@ fn run_inner(args: &sandogasa_cli::ConfigArgs) -> Result<(), Box<dyn std::error:
 /// saving would copy into it; the tokens the keyring's first (#79), and
 /// how each stood. `review` is the `--all` run, and `ask` whether to use
 /// the keyring's entry for a token turned off again. The GitLab table is
-/// always there, so the slots line up with those saved.
+/// always there, and so is the NVD one, so the slots line up with those
+/// saved.
 fn saved(review: bool, ask: &dyn Fn(&str, bool) -> bool) -> (Config, Vec<Before>) {
     let mut existing: Config = config::config_file().load_user().ok().unwrap_or_default();
     existing.gitlab.get_or_insert_with(Default::default);
+    existing.nvd.get_or_insert_with(Default::default);
     // Set up with only the shared email (#259) and the keyring's token:
     // the table is there for the token to be found under that account.
     if existing.jira.is_none() && config::jira_email(None).is_some() {
@@ -109,11 +124,17 @@ fn saved(review: bool, ask: &dyn Fn(&str, bool) -> bool) -> (Config, Vec<Before>
 /// What `config` saves: the answers, with a Jira set up before and
 /// skipped now kept with its token cleared, which turns it off for
 /// the tool rather than leaving the old one in use.
-fn to_save(gitlab_token: String, jira: Option<JiraConfig>, before: Option<JiraConfig>) -> Config {
+fn to_save(
+    gitlab_token: String,
+    jira: Option<JiraConfig>,
+    before: Option<JiraConfig>,
+    nvd_key: String,
+) -> Config {
     Config {
         gitlab: Some(GitlabConfig {
             access_token: gitlab_token,
         }),
+        nvd: Some(NvdConfig { api_key: nvd_key }),
         jira: jira.or_else(|| {
             before.map(|j| JiraConfig {
                 access_token: String::new(),
@@ -167,6 +188,38 @@ fn prompt_gitlab_token(
         return Err("no GitLab token provided".into());
     }
     Ok(token)
+}
+
+/// The NVD API key: optional, as NVD answers without one at a tenth of
+/// the pace. Checked with NVD, which offers to replace a key it does
+/// not know.
+fn prompt_nvd_key(
+    existing: Option<&NvdConfig>,
+    all: bool,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let saved = existing.map(|n| n.api_key.clone()).unwrap_or_default();
+    let hint = format!(
+        "\n  Empty to skip.\n{}",
+        sandogasa_config::credentials::token_help("sandogasa: NVD API key", TOOL, "").trim_end()
+    );
+    let have = sandogasa_config::ask(
+        &sandogasa_config::Setting::new("NVD", "API key (optional, empty to skip)")
+            .sensitive()
+            .optional()
+            .hint(&hint),
+        &saved,
+        all,
+    )?;
+    Ok(
+        sandogasa_cli::credential::validated_key_blocking("NVD", "API key", have, |key| {
+            sandogasa_cli::block_on(sandogasa_cve::cache::check_api_key(key))
+                .map(sandogasa_cve::cache::KeyCheck::verdict)
+                .unwrap_or_else(|e| {
+                    sandogasa_cli::credential::KeyVerdict::Unknown(format!("could not check: {e}"))
+                })
+        })
+        .key,
+    )
 }
 
 /// Red Hat's tracker is an Atlassian Cloud site, so the credentials
@@ -311,7 +364,7 @@ mod tests {
         assert_eq!(
             err,
             "--token: no secret is kept for gitlab.example; this configuration has: \
-             gitlab.configure.test, jira.configure.test"
+             gitlab.configure.test, jira.configure.test, services.nvd.nist.gov"
         );
     }
 
@@ -345,6 +398,85 @@ mod tests {
         k.clear(&crate::secrets::gitlab()).unwrap();
         k.clear(&crate::secrets::jira(Some("me@example.com")))
             .unwrap();
+        k.clear(&crate::secrets::nvd()).unwrap();
+    }
+
+    /// #257: an NVD API key `config` keeps goes to the keyring, shared
+    /// with the other tools, and is what NVD lookups then send; the file
+    /// is left without it, and without an empty `[nvd]` table.
+    #[test]
+    #[serial_test::serial]
+    fn an_nvd_api_key_is_kept_in_the_keyring_and_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = env(dir.path());
+        clear_keyring();
+        let unasked = |q: &str, _: bool| -> bool { panic!("asked {q}") };
+        let (existing, before) = saved(false, &unasked);
+        assert_eq!(before[1], Before::Absent, "the NVD key's slot is second");
+        assert_eq!(crate::secrets::nvd_api_key(), "");
+        let mut cfg = to_save("glpat-1".into(), existing.jira, None, "nvd-key".into());
+        save(&mut cfg, &before).unwrap();
+        assert_eq!(
+            crate::secrets::keyring()
+                .lookup(&crate::secrets::nvd())
+                .unwrap()
+                .as_deref(),
+            Some("nvd-key")
+        );
+        assert_eq!(crate::secrets::nvd_api_key(), "nvd-key");
+        let file = std::fs::read_to_string(config::config_path()).unwrap_or_default();
+        assert!(!file.contains("nvd"), "{file}");
+        // Cleared (`-`) on a later run: it was set, so it is turned off
+        // for this tool, the shared entry kept for the others.
+        let (existing, before) = saved(false, &unasked);
+        assert_eq!(
+            before[1],
+            Before::Set {
+                keyring: Some("nvd-key".into())
+            }
+        );
+        let mut cfg = to_save("glpat-1".into(), existing.jira, None, String::new());
+        save(&mut cfg, &before).unwrap();
+        assert_eq!(crate::secrets::nvd_api_key(), "");
+        assert!(
+            read_config().contains("api_key = \"-\""),
+            "{}",
+            read_config()
+        );
+        clear_keyring();
+    }
+
+    /// A Jira set up on this run has no slot state from before it; the
+    /// NVD key's, before it, stays its own.
+    #[test]
+    #[serial_test::serial]
+    fn a_jira_set_up_now_does_not_take_the_nvd_keys_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = env(dir.path());
+        clear_keyring();
+        crate::secrets::keyring()
+            .store(&crate::secrets::nvd(), "nvd-shared")
+            .unwrap();
+        let unasked = |q: &str, _: bool| -> bool { panic!("asked {q}") };
+        let (existing, before) = saved(false, &unasked);
+        assert!(existing.jira.is_none());
+        let jira = JiraConfig {
+            email: Some("me@example.com".into()),
+            access_token: "jira-new".into(),
+        };
+        let nvd = existing.nvd.unwrap().api_key;
+        let mut cfg = to_save("glpat-1".into(), Some(jira), None, nvd);
+        save(&mut cfg, &before).unwrap();
+        let keyring = crate::secrets::keyring();
+        assert_eq!(
+            keyring
+                .lookup(&crate::secrets::jira(Some("me@example.com")))
+                .unwrap()
+                .as_deref(),
+            Some("jira-new")
+        );
+        assert_eq!(crate::secrets::nvd_api_key(), "nvd-shared");
+        clear_keyring();
     }
 
     /// Tokens in an old file are offered keyring-first, then moved to
@@ -371,6 +503,7 @@ mod tests {
                 Before::Set {
                     keyring: Some("glpat-newer".into())
                 },
+                Before::Absent,
                 Before::Set { keyring: None },
             ]
         );
@@ -382,7 +515,7 @@ mod tests {
 
         // Enter at every prompt keeps what was offered.
         let jira = existing.jira.take();
-        let mut cfg = to_save("glpat-newer".into(), jira, None);
+        let mut cfg = to_save("glpat-newer".into(), jira, None, String::new());
         save(&mut cfg, &before).unwrap();
         let text = read_config();
         assert!(!text.contains("access_token"), "{text}");
@@ -416,7 +549,7 @@ mod tests {
         let (existing, before) = saved(false, &unasked);
         assert_eq!(before[0], Before::Absent);
         // The email cleared at its prompt: no Jira.
-        let mut cfg = to_save("glpat-1".into(), None, existing.jira);
+        let mut cfg = to_save("glpat-1".into(), None, existing.jira, String::new());
         save(&mut cfg, &before).unwrap();
         assert!(read_config().contains("access_token = \"-\""));
         assert_eq!(
@@ -428,11 +561,11 @@ mod tests {
 
         // A plain run: left off, nothing asked, and saved off again.
         let (existing, before) = saved(false, &unasked);
-        assert_eq!(before[1], Before::Off);
+        assert_eq!(before[2], Before::Off);
         let jira = prompt_jira(existing.jira.as_ref(), false).unwrap().unwrap();
         assert_eq!(jira.access_token, OFF);
         assert_eq!(jira.email.as_deref(), Some("me@example.com"));
-        let mut cfg = to_save("glpat-1".into(), Some(jira), None);
+        let mut cfg = to_save("glpat-1".into(), Some(jira), None, String::new());
         save(&mut cfg, &before).unwrap();
         assert!(read_config().contains("access_token = \"-\""));
 
@@ -443,13 +576,13 @@ mod tests {
             assert!(!default_yes, "optional: not the default");
             false
         });
-        assert_eq!(before[1], Before::Off);
+        assert_eq!(before[2], Before::Off);
         assert_eq!(existing.jira.as_ref().unwrap().access_token, "");
 
         // A yes takes the entry back, and Enter keeps it.
         let (mut existing, before) = saved(true, &|_, _| true);
         assert_eq!(existing.jira.as_ref().unwrap().access_token, "jira-shared");
-        let mut cfg = to_save("glpat-1".into(), existing.jira.take(), None);
+        let mut cfg = to_save("glpat-1".into(), existing.jira.take(), None, String::new());
         save(&mut cfg, &before).unwrap();
         let text = read_config();
         assert!(!text.contains("access_token"), "{text}");
@@ -516,7 +649,7 @@ mod tests {
         let (existing, before) = saved(false, &unasked);
         assert_eq!(existing.jira.as_ref().unwrap().access_token, "jira-kept");
         assert_eq!(
-            before[1],
+            before[2],
             Before::Set {
                 keyring: Some("jira-kept".into())
             }
@@ -623,7 +756,7 @@ mod tests {
 
         let (mut existing, before) = saved(false, &never);
         assert!(existing.jira.is_none(), "config does not");
-        let mut cfg = to_save("glpat-1".into(), existing.jira.take(), None);
+        let mut cfg = to_save("glpat-1".into(), existing.jira.take(), None, String::new());
         save(&mut cfg, &before).unwrap();
         // The token went to the keyring, and /etc's Jira email was not
         // saved in its place, so nothing was left to keep.
@@ -657,7 +790,7 @@ mod tests {
         let _env = env(dir.path());
         let _gitlab = EnvGuard::new(&[("CPU_SIG_TRACKER_GITLAB_BASE", &server.uri())]);
         clear_keyring();
-        let answers = sandogasa_config::test_support::Answers::new(&["glpat-1", ""]);
+        let answers = sandogasa_config::test_support::Answers::new(&["glpat-1", "", ""]);
         #[derive(clap::Parser)]
         struct Cli {
             #[command(flatten)]

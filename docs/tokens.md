@@ -20,7 +20,7 @@ What each tool needs; the sections below say where to create each token and what
 | Tool | Tokens and API keys | Logins |
 | --- | --- | --- |
 | `cbspkg` | [GitLab](#gitlab): api; Maintainer in the SIG's group for sig-repo<br>[Jira](#jira): read:jira-work, write:jira-work | CentOS Build System certificate |
-| `cpu-sig-tracker` | [GitLab](#gitlab): api, in a legacy (not fine-grained) token<br>[Jira](#jira): read:jira-user, read:jira-work; write:jira-work to file issues and comment | CentOS Build System certificate<br>centpkg token |
+| `cpu-sig-tracker` | [GitLab](#gitlab): api, in a legacy (not fine-grained) token<br>[Jira](#jira): read:jira-user, read:jira-work; write:jira-work to file issues and comment<br>[NVD](#nvd): an API key | CentOS Build System certificate<br>centpkg token |
 | `dbranch` | none | Debusine<br>glab |
 | `ebranch` | [Bugzilla](#bugzilla): an API key (Red Hat's; RPM Fusion's for its rebuild requests)<br>[Forgejo](#forgejo): issue Read and Write, organization Read<br>[GitHub](#github): no scopes<br>[NVD](#nvd): an API key | bodhi CLI session<br>copr-cli<br>fedpkg |
 | `fedora-cve-triage` | [Bugzilla](#bugzilla): an API key, to change bugs (reads work without one)<br>[GitHub](#github): no scopes<br>[NVD](#nvd): an API key | bodhi CLI session |
@@ -124,6 +124,7 @@ An API key, created at <https://nvd.nist.gov/developers/request-an-api-key>. Opt
 
 | Tool | Needs | For |
 | --- | --- | --- |
+| `cpu-sig-tracker` | an API key | rates and describes the CVEs its issues fix from NVD, among other sources |
 | `ebranch` | an API key | check-update judges CVE bugs by their NVD records |
 | `fedora-cve-triage` | an API key | reads NVD records for the CVEs it triages |
 

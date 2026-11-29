@@ -1136,14 +1136,19 @@ const TEST_NVD_INTERVAL: std::time::Duration = std::time::Duration::from_millis(
 /// holds across every CVE the run asks about.
 pub(crate) type Nvd = sandogasa_cve::NvdCache<sandogasa_nvd::models::CveResponse>;
 
-/// NVD's client, at `CPU_SIG_TRACKER_NVD_BASE` for a test.
+/// NVD's client, with the API key `config` keeps, if any, for NVD's
+/// faster pace; at `CPU_SIG_TRACKER_NVD_BASE` for a test.
 pub(crate) fn nvd_cache(verbose: bool) -> Nvd {
     match std::env::var("CPU_SIG_TRACKER_NVD_BASE") {
         Ok(base) => sandogasa_cve::NvdCache::with(
-            sandogasa_nvd::NvdClient::with_base_url(&format!(
-                "{}/rest/json/cves/2.0",
-                base.trim_end_matches('/')
-            )),
+            {
+                let url = format!("{}/rest/json/cves/2.0", base.trim_end_matches('/'));
+                // The saved key goes to a test's NVD too, so a test can
+                // see it sent; one the URL refuses is left out.
+                sandogasa_nvd::NvdClient::with_base_url(&url)
+                    .with_api_key(crate::secrets::nvd_api_key())
+                    .unwrap_or_else(|_| sandogasa_nvd::NvdClient::with_base_url(&url))
+            },
             // A test's NVD: its answers stay out of the user's cache.
             sandogasa_cli::cache::DiskCache::at(None, false, None),
             sandogasa_cve::cache::NVD_BACKOFF,
@@ -1152,7 +1157,12 @@ pub(crate) fn nvd_cache(verbose: bool) -> Nvd {
         // A test's server has no rate limit to keep: a short pace, so a
         // test can see it kept without waiting NVD's 6 s.
         .with_interval(TEST_NVD_INTERVAL),
-        Err(_) => sandogasa_cve::NvdCache::new("cpu-sig-tracker", String::new(), verbose, false),
+        Err(_) => sandogasa_cve::NvdCache::new(
+            "cpu-sig-tracker",
+            crate::secrets::nvd_api_key(),
+            verbose,
+            false,
+        ),
     }
 }
 
@@ -2494,6 +2504,35 @@ mod tests {
                 .block_on(cves_facts(&[], &mut nvd, false))
                 .is_empty()
         );
+    }
+
+    /// #257: the NVD API key `config` keeps is sent with every NVD
+    /// lookup.
+    #[test]
+    #[serial_test::serial]
+    fn nvd_lookups_send_the_saved_api_key() {
+        use wiremock::matchers::header;
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let server = runtime.block_on(MockServer::start());
+        runtime.block_on(
+            Mock::given(method("GET"))
+                .and(path("/rest/json/cves/2.0"))
+                .and(header("apiKey", "nvd-key"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(json!({"totalResults": 0, "vulnerabilities": []})),
+                )
+                .expect(1)
+                .mount(&server),
+        );
+        let home = tempfile::tempdir().unwrap();
+        let _env = guard(&server, home.path(), None);
+        let keyring = crate::secrets::keyring();
+        keyring.store(&crate::secrets::nvd(), "nvd-key").unwrap();
+        let mut nvd = nvd_cache(false);
+        runtime.block_on(nvd.get("CVE-2026-25701", |r| r));
+        runtime.block_on(server.verify());
+        keyring.clear(&crate::secrets::nvd()).unwrap();
     }
 
     #[test]

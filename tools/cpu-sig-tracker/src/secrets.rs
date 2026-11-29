@@ -25,10 +25,29 @@ pub fn jira(email: Option<&str>) -> SecretRef {
     }
 }
 
+/// The NVD API key's entry, shared with the other sandogasa tools that
+/// read NVD.
+pub fn nvd() -> SecretRef {
+    SecretRef::for_url("https://services.nvd.nist.gov", "sandogasa: NVD API key")
+}
+
+/// The NVD API key, empty when there is none: the keyring's, else the
+/// config file's.
+pub fn nvd_api_key() -> String {
+    let file = crate::config::load()
+        .ok()
+        .and_then(|c| c.nvd)
+        .map(|n| n.api_key);
+    sandogasa_config::secret::resolve(keyring(), None, &nvd(), file.as_deref()).unwrap_or_default()
+}
+
 /// The secrets `config` holds, for [`sandogasa_config::secret::fill`]
-/// and [`sandogasa_config::secret::save_with`]: the GitLab token, then
-/// the Jira token, each when its table is there. `config` gives the
-/// GitLab table before filling, so the slots line up between the two.
+/// and [`sandogasa_config::secret::save_with`]: the GitLab token, the
+/// NVD API key, then the Jira token, each when its table is there.
+/// `config` gives the GitLab and NVD tables before filling and saving,
+/// so the slots line up between the two: only the last, Jira's, can be
+/// missing from one and not the other, and a slot past the end counts
+/// as never set.
 pub fn slots(c: &mut crate::config::Config) -> Vec<Slot<'_>> {
     let mut slots = Vec::new();
     if let Some(g) = c.gitlab.as_mut() {
@@ -39,6 +58,17 @@ pub fn slots(c: &mut crate::config::Config) -> Vec<Slot<'_>> {
             entry: gitlab(),
             value: &mut g.access_token,
             required: true,
+        });
+    }
+    if let Some(n) = c.nvd.as_mut() {
+        slots.push(Slot {
+            table: "nvd",
+            key: "api_key",
+            what: "NVD API key",
+            entry: nvd(),
+            value: &mut n.api_key,
+            // NVD answers without one, at a slower pace.
+            required: false,
         });
     }
     if let Some(j) = c.jira.as_mut() {

@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### cpu-sig-tracker reads an NVD API key
+
+`cpu-sig-tracker` never read an NVD API key, so its CVE lookups were
+held to NVD's pace for requests without one: one per 6 s. A
+`status --refresh` over many issues with CVE lines not rated yet, or a
+`jira` draft for a fix of several CVEs, took about 6 s for each CVE
+NVD had not answered about yet. `cpu-sig-tracker config` now asks for
+an optional NVD API key after the GitLab and Jira credentials (and
+`config --token services.nvd.nist.gov` asks for it again), checks it
+with NVD, and keeps it in the keyring entry `ebranch` and
+`fedora-cve-triage` already share; with one, lookups are paced at one
+per 0.6 s. Resolves #257.
+
+`sandogasa-cve` gains `cache::KeyCheck::verdict`, the reading of an NVD
+key check that `ebranch`'s `config` carried and `cpu-sig-tracker`'s now
+shares.
+
 ### cbspkg build checks the GitLab token before building
 
 After `cbspkg build` built iperf3-3.22-1.hs.el10, it printed "warning:

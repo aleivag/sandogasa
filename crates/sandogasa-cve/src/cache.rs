@@ -231,6 +231,31 @@ pub enum KeyCheck {
     Unreachable(String),
 }
 
+impl KeyCheck {
+    /// What a `config` command says about the key, for
+    /// [`sandogasa_cli::credential::validated_key`]: only a key NVD
+    /// answers 404 for is refused, and offered to be replaced; being
+    /// rate limited or unreachable says nothing about the key.
+    pub fn verdict(self) -> sandogasa_cli::credential::KeyVerdict {
+        use sandogasa_cli::credential::KeyVerdict;
+        match self {
+            KeyCheck::Accepted => {
+                KeyVerdict::Accepted("valid; NVD lookups pace at 0.6 s instead of 6 s.".to_string())
+            }
+            KeyCheck::Refused => KeyVerdict::Refused(
+                "not accepted: NVD answered 404 for this key, so it is mistyped, \
+                 or not yet activated; the activation link arrives by mail after \
+                 the request."
+                    .to_string(),
+            ),
+            KeyCheck::Throttled(status) => KeyVerdict::Unknown(format!(
+                "NVD refused the request ({status}) — rate limited; try again in a minute"
+            )),
+            KeyCheck::Unreachable(e) => KeyVerdict::Unknown(format!("could not check: {e}")),
+        }
+    }
+}
+
 /// Try `key` on a CVE every NVD has. NVD answers 404 to a key it does
 /// not know — the CVE asked for exists, so the key is what it did not
 /// find — and 403 or 429 when the window is spent.
@@ -251,6 +276,29 @@ pub async fn check_api_key(key: &str) -> KeyCheck {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_key_nvd_answers_404_for_is_offered_to_be_replaced() {
+        use sandogasa_cli::credential::KeyVerdict;
+        assert!(matches!(
+            KeyCheck::Accepted.verdict(),
+            KeyVerdict::Accepted(_)
+        ));
+        match KeyCheck::Refused.verdict() {
+            KeyVerdict::Refused(why) => {
+                assert!(why.starts_with("not accepted: NVD answered 404"), "{why}")
+            }
+            _ => panic!("an unknown key is refused"),
+        }
+        match KeyCheck::Throttled(429).verdict() {
+            KeyVerdict::Unknown(why) => assert!(why.contains("(429)"), "{why}"),
+            _ => panic!("a rate limit says nothing about the key"),
+        }
+        match KeyCheck::Unreachable("timed out".into()).verdict() {
+            KeyVerdict::Unknown(why) => assert_eq!(why, "could not check: timed out"),
+            _ => panic!("no answer says nothing about the key"),
+        }
+    }
 
     #[tokio::test]
     async fn nvd_cache_retries_once_after_a_refusal() {

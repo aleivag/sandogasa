@@ -53,8 +53,12 @@ scoped token, `read:jira-user` and `read:jira-work`, plus
 email of the Atlassian account it belongs to; both are checked against
 the site before being
 kept. Authenticated calls go through Atlassian's API gateway, the only
-place a scoped token is honored; anonymous reads go to the site. The
-tokens are kept in the desktop keyring (through `secret-tool`), as
+place a scoped token is honored; anonymous reads go to the site. Last,
+it asks for an optional NVD API key, from
+<https://nvd.nist.gov/developers/request-an-api-key> and checked with
+NVD: with one, the CVE lookups of `jira`, `file-issue` and `status
+--refresh` are paced at one request per 0.6 s instead of 6 s. The
+tokens and the key are kept in the desktop keyring (through `secret-tool`), as
 entries shared with the other sandogasa tools that use the same
 service, e.g. `secret-tool lookup application sandogasa service
 gitlab.com`; anything without a keyring to use (no `secret-tool`, no

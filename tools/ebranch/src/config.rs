@@ -750,31 +750,14 @@ pub async fn cmd_config(args: &sandogasa_cli::ConfigArgs) -> Result<(), String> 
             args.review_secret(&nvd_host),
         )
         .map_err(|e| format!("failed to read NVD API key: {e}"))?;
-        config.nvd.api_key = sandogasa_cli::credential::validated_key("NVD", "API key", config.nvd.api_key.clone(), |k| {
-            Box::pin(async move {
-                use sandogasa_cve::cache::KeyCheck;
-                match sandogasa_cve::cache::check_api_key(&k).await {
-                    KeyCheck::Accepted => sandogasa_cli::credential::KeyVerdict::Accepted(
-                        "valid; NVD lookups pace at 0.6 s instead of 6 s.".to_string(),
-                    ),
-                    KeyCheck::Refused => sandogasa_cli::credential::KeyVerdict::Refused(
-                        "not accepted (404): NVD does not know this key — it is mistyped, \
-                         or not yet activated; the activation link arrives by mail after \
-                         the request."
-                            .to_string(),
-                    ),
-                    // Rate limiting says nothing about the key, so
-                    // offering to replace it would be wrong.
-                    KeyCheck::Throttled(status) => sandogasa_cli::credential::KeyVerdict::Unknown(format!(
-                        "NVD refused the request ({status}) — rate limited; try again in a minute"
-                    )),
-                    KeyCheck::Unreachable(e) => {
-                        sandogasa_cli::credential::KeyVerdict::Unknown(format!("could not check: {e}"))
-                    }
-                }
-            })
-        })
-        .await.key;
+        config.nvd.api_key = sandogasa_cli::credential::validated_key(
+            "NVD",
+            "API key",
+            config.nvd.api_key.clone(),
+            |k| Box::pin(async move { sandogasa_cve::cache::check_api_key(&k).await.verdict() }),
+        )
+        .await
+        .key;
     }
 
     // Fedora's Forgejo: only escalate's last step, the releng ticket

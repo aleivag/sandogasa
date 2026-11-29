@@ -807,7 +807,10 @@ pub const USERS: &[(&str, &[&str])] = &[
         &["cbspkg", "cpu-sig-tracker", "hs-relmon", "sandogasa-report"],
     ),
     ("sandogasa: Jira API token", &["cbspkg", "cpu-sig-tracker"]),
-    ("sandogasa: NVD API key", &["ebranch", "fedora-cve-triage"]),
+    (
+        "sandogasa: NVD API key",
+        &["cpu-sig-tracker", "ebranch", "fedora-cve-triage"],
+    ),
     (
         "sandogasa: Pagure token",
         &["poi-tracker", "sandogasa-pkg-acl"],
