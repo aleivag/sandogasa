@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### A tool's `config` run without a terminal says it needs one
+
+Run without a terminal, such as from Claude Code's `!` prefix,
+`sandogasa-pkg-acl config` printed its token prompt and then failed
+with "No such device or address (os error 6)", which said nothing
+about why. Every tool whose prompts ask for a token or key fails the
+same way, as they read it hidden through `sandogasa-config`, which
+opens the terminal for that. It now checks for a terminal before
+printing the prompt and, without one, fails with "cannot ask for the
+dist-git API token without a terminal, as it is read hidden; run the
+command in a terminal". A visible prompt, such as for an email
+address, still reads standard input, so answers can be piped in. When
+that input ends, a prompt where Enter would have left the setting
+empty or kept its saved value takes it as Enter, and one for a
+required setting with nothing saved, which printed "cannot be empty"
+and asked again without end, fails with "no answer for the Bugzilla
+email: input ended". Fixes #250.
+
 ### cpu-sig-tracker retire offers to comment on the RHEL issues still open when a change landed
 
 A RHEL issue could stay open long after what it asked for had shipped,

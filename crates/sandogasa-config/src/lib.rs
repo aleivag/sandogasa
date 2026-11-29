@@ -436,7 +436,10 @@ pub fn prompt_optional_field_validated(
     validate: Validator<'_>,
 ) -> Result<Option<String>, Box<dyn std::error::Error>> {
     loop {
-        let value = read_answer(section, label, sensitive)?;
+        let value = match read_answer_or_ended(section, label, sensitive)? {
+            Some(v) => v,
+            None => return Ok(None),
+        };
         if value.is_empty() {
             return Ok(None);
         }
@@ -538,22 +541,88 @@ pub fn saved_line(path: &Path) -> String {
 /// Print `prompt` and read one answer, hidden if `sensitive`, with
 /// passed-through backspaces applied and surrounding space trimmed: what
 /// [`ask`] reads through, for a tool passing [`ask_with`] its reader.
+///
+/// A hidden answer is read from the terminal, so without one it fails
+/// before the prompt is printed, saying the command needs one. A visible
+/// answer is read from standard input, and input that has ended is an
+/// error rather than an empty answer, which a required setting would ask
+/// for again without end.
 pub fn read_line_from_terminal(prompt: &str, sensitive: bool) -> io::Result<String> {
     #[cfg(feature = "test-support")]
     if let Some(answer) = test_support::scripted(prompt) {
         println!("{prompt}");
         return answer;
     }
+    read_line_with(
+        prompt,
+        sensitive,
+        terminal_attached(),
+        &mut io::stdin().lock(),
+        &mut rpassword::read_password,
+    )
+}
+
+/// [`read_line_from_terminal`], given whether a terminal is attached,
+/// the input visible answers come from, and the reader of hidden ones.
+fn read_line_with(
+    prompt: &str,
+    sensitive: bool,
+    terminal: bool,
+    input: &mut dyn io::BufRead,
+    read_hidden: &mut dyn FnMut() -> io::Result<String>,
+) -> io::Result<String> {
+    if sensitive && !terminal {
+        return Err(io::Error::other(format!(
+            "cannot ask for the {} without a terminal, as it is read hidden; \
+             run the command in a terminal",
+            asked_for(prompt),
+        )));
+    }
     print!("{prompt}");
     io::stdout().flush()?;
     let raw = if sensitive {
-        rpassword::read_password()?
+        read_hidden()?
     } else {
         let mut buf = String::new();
-        io::stdin().read_line(&mut buf)?;
+        if input.read_line(&mut buf)? == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                format!("no answer for the {}: input ended", asked_for(prompt)),
+            ));
+        }
         buf
     };
     Ok(apply_erasures(&raw).trim().to_string())
+}
+
+/// Whether a terminal is attached that a hidden answer can be read
+/// from: on Unix, `rpassword` opens `/dev/tty`, which fails without a
+/// controlling terminal even when standard input is one. Elsewhere
+/// `rpassword` reads the console its own way, so this assumes one and
+/// leaves any failure to it. Not tested: whether `/dev/tty` opens
+/// depends on how the test run was started.
+fn terminal_attached() -> bool {
+    #[cfg(unix)]
+    {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open("/dev/tty")
+            .is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// What a prompt asks for, for an error about it: "Enter dist-git API
+/// token [set; Enter keeps]: " asks for the "dist-git API token".
+fn asked_for(prompt: &str) -> &str {
+    let what = prompt.trim().trim_end_matches(':').trim_end();
+    let what = what.split(" [").next().unwrap_or(what);
+    let what = what.split(" (").next().unwrap_or(what);
+    what.strip_prefix("Enter ").unwrap_or(what)
 }
 
 /// Print the prompt for a missing value and read one answer.
@@ -566,6 +635,20 @@ fn read_answer(
         &format!("Enter {section} {label}: "),
         sensitive,
     )?)
+}
+
+/// [`read_answer`], with input that ended as `None`, for a prompt
+/// whose empty answer is a clean "no".
+fn read_answer_or_ended(
+    section: &str,
+    label: &str,
+    sensitive: bool,
+) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    match read_line_from_terminal(&format!("Enter {section} {label}: "), sensitive) {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Ok(None),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// Whether `-` clears an optional setting: only when its validator,
@@ -624,7 +707,14 @@ pub fn ask_with(
         format!("Enter {name}: ")
     };
     loop {
-        let answer = read(&prompt, setting.sensitive)?;
+        // Input that ended is an empty answer where one is accepted, and
+        // an error only where the setting would be asked for again.
+        let answer = match read(&prompt, setting.sensitive) {
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof && (keep || setting.optional) => {
+                String::new()
+            }
+            other => other?,
+        };
         if answer.is_empty() {
             if keep {
                 return Ok(saved.to_string());
@@ -1432,6 +1522,134 @@ mod tests {
         assert!(!prompts[0].contains("- clears"), "{prompts:?}");
         // The e-mail check refuses a lone "-", so clearing is safe there.
         assert!(validate_email("-").is_err());
+    }
+
+    // ---- read_line_with ----
+
+    fn no_hidden_read() -> io::Result<String> {
+        panic!("a hidden answer was read")
+    }
+
+    #[test]
+    fn a_secret_asked_for_without_a_terminal_says_one_is_needed() {
+        // #250: `config` run with no terminal (Claude Code's `!`) failed
+        // with "No such device or address (os error 6)".
+        let err = read_line_with(
+            "Enter dist-git API token: ",
+            true,
+            false,
+            &mut io::Cursor::new(""),
+            &mut no_hidden_read,
+        )
+        .unwrap_err();
+        let msg = err.to_string();
+        assert_eq!(
+            msg,
+            "cannot ask for the dist-git API token without a terminal, \
+             as it is read hidden; run the command in a terminal"
+        );
+    }
+
+    #[test]
+    fn a_secret_is_read_hidden_at_a_terminal() {
+        let answer = read_line_with(
+            "Enter GitLab token [set; Enter keeps]: ",
+            true,
+            true,
+            &mut io::Cursor::new("not this\n"),
+            &mut || Ok("glpat-x\u{7f}y\n".to_string()),
+        )
+        .unwrap();
+        assert_eq!(answer, "glpat-y");
+    }
+
+    #[test]
+    fn a_visible_answer_is_read_from_input_even_without_a_terminal() {
+        let answer = read_line_with(
+            "Enter Bugzilla email: ",
+            false,
+            false,
+            &mut io::Cursor::new("  bob@example.com\n"),
+            &mut no_hidden_read,
+        )
+        .unwrap();
+        assert_eq!(answer, "bob@example.com");
+    }
+
+    #[test]
+    fn input_that_ended_is_an_error_not_an_empty_answer() {
+        // An empty answer would have a required setting asked again
+        // without end.
+        let err = read_line_with(
+            "Enter Bugzilla email [bob@example.com; Enter keeps]: ",
+            false,
+            true,
+            &mut io::Cursor::new(""),
+            &mut no_hidden_read,
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+        assert_eq!(
+            err.to_string(),
+            "no answer for the Bugzilla email: input ended"
+        );
+        // An empty line is still an answer: Enter keeps the saved value.
+        let answer = read_line_with(
+            "Enter Bugzilla email: ",
+            false,
+            true,
+            &mut io::Cursor::new("\n"),
+            &mut no_hidden_read,
+        )
+        .unwrap();
+        assert_eq!(answer, "");
+    }
+
+    fn ask_with_ended_input(
+        setting: &Setting<'_>,
+        saved: &str,
+        review: bool,
+    ) -> Result<String, String> {
+        ask_with(setting, saved, review, &mut |_, _| {
+            Err(io::Error::new(io::ErrorKind::UnexpectedEof, "input ended"))
+        })
+        .map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn ended_input_is_an_empty_answer_where_one_is_accepted() {
+        // Piped answers that run out leave the rest of `config` to go on
+        // where Enter would have: an optional setting stays empty, a
+        // reviewed one keeps its saved value.
+        let optional = Setting::new("Jira", "email").optional();
+        assert_eq!(ask_with_ended_input(&optional, "", false).unwrap(), "");
+        let required = Setting::new("Bugzilla", "email");
+        assert_eq!(
+            ask_with_ended_input(&required, "bob@example.com", true).unwrap(),
+            "bob@example.com"
+        );
+        // A required setting with nothing saved would be asked for again
+        // without end, so there it is an error.
+        let err = ask_with_ended_input(&required, "", false).unwrap_err();
+        assert!(err.contains("input ended"), "{err}");
+    }
+
+    #[test]
+    fn what_a_prompt_asks_for() {
+        assert_eq!(
+            asked_for("Enter dist-git API token: "),
+            "dist-git API token"
+        );
+        assert_eq!(
+            asked_for("Enter GitLab token [set; Enter keeps, - clears]: "),
+            "GitLab token"
+        );
+        assert_eq!(asked_for("Jira email: "), "Jira email");
+        // sandogasa-report's token prompts carry a note on skipping.
+        assert_eq!(
+            asked_for("Enter gitlab.com token (empty to skip): "),
+            "gitlab.com token"
+        );
     }
 
     // ---- apply_erasures ----
