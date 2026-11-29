@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### cpu-sig-tracker status gives the untag and retire commands for updates in stock
+
+`status` marked an update whose change had reached stock as
+`untag-candidate` and said why, but left the reader to work out what
+to run, so an update could stay shipped long after stock had it: c10s
+mesa's pungi-centos MR merged on 2025-09-26, stock c10s has shipped
+`mesa-vulkan-drivers` on every architecture since, and on 2026-11-29
+the SIG's `mesa-24.2.8-3~proposed.el10` was still in `-release` and
+`-testing`. `status` now lists, after its table, `cpu-sig-tracker
+untag` for each update the SIG ships whose change something shows to
+be in stock, by the same judgment `untag` checks, then `retire` for
+its tracking issue while that is open, and `retire` alone for an open
+issue with no build left and its RHEL issues fixed (`retire-issue`),
+for a person to run. A build listed for `untag` is left out of the
+released-but-still-in-`-testing` list, since `untag` takes it out of
+both tags. Resolves #301.
+
 ### cpu-sig-tracker status lists released builds still in -testing
 
 A build released with plain `cbs tag-build` stays in `-testing` unless

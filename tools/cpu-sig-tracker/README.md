@@ -680,6 +680,15 @@ branch is built or the build is untagged. A build that
 cannot be checked is reported on standard error, its issue's line left
 as it is, and the table prints even when CBS cannot be asked.
 
+An update the SIG still ships whose change something shows to be in
+stock, by the judgment `untag` checks, gets after the table the
+`cpu-sig-tracker untag` command that takes its build out of both tags,
+then, while its tracking issue is open, the `retire` command that
+closes it. An open `retire-issue` row, with no build left and its RHEL
+issues fixed, gets the `retire` command alone. They are for a person
+to run, and only in the text report: `status` writes nothing, and
+`--json` has each row's `suggestion` and `landed` instead.
+
 A build in both a release's `-release` and `-testing` tags, which a
 release made with plain `cbs` leaves (`cbspkg promote` untags it from
 `-testing`), is listed after the table with the `cbs untag-build`
@@ -689,7 +698,8 @@ whether or not a tracking issue in the run is for it, including a
 build left behind a newer one. With `--json`, each row's
 `still_in_testing` names its package's, so a package without a tracking
 issue in the run is listed in the text report only. A tag `koji`
-cannot list is warned about, rather than read as empty.
+cannot list is warned about, rather than read as empty. A build the
+`untag` command above already covers is not listed again.
 
 ### `sync-updates`
 

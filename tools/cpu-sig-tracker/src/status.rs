@@ -125,6 +125,11 @@ pub struct Row {
     /// untag and retire judge it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub landed: Option<String>,
+    /// Whether something says the change is in stock, as `untag` judges
+    /// it: what lets the report suggest `untag` (#301). The JSON has
+    /// `suggestion` and `landed` for it.
+    #[serde(skip)]
+    pub in_stock: bool,
     /// The branches with commits the SIG's build lacks.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unbuilt: Vec<sandogasa_cbs::unbuilt::Unbuilt>,
@@ -161,7 +166,7 @@ pub fn run(args: &StatusArgs) -> ExitCode {
                 }
             } else {
                 print_human(&rows);
-                print!("{}", stale_testing(&stale));
+                print!("{}", next_commands(&rows, &stale));
             }
             ExitCode::SUCCESS
         }
@@ -704,6 +709,7 @@ pub(crate) fn build_report(
                 stream_nvr,
                 suggestion,
                 landed: landed_note,
+                in_stock: shipped.is_some_and(|l| l.by.is_some()),
                 unbuilt: found.found,
                 unbuilt_recent: found.recent,
             });
@@ -740,6 +746,74 @@ fn stale_testing(stale: &[StillInTesting]) -> String {
         out.push_str(&format!("  cbs untag-build {} {}\n", s.testing_tag, s.nvr));
     }
     out
+}
+
+/// Whether the report suggests `cpu-sig-tracker untag` for a row: the
+/// SIG still ships a build and something says the change is in stock,
+/// by the same judgment `untag` checks before untagging anything.
+fn suggests_untag(r: &Row) -> bool {
+    r.in_stock && r.suggestion == "untag-candidate"
+}
+
+/// The report's sections on tracking issues left to settle (#301):
+/// `cpu-sig-tracker untag` for each update whose change is in stock
+/// while the SIG still ships it, then `retire` for its tracking issue
+/// while that is open; and `retire` alone for an open issue whose build
+/// is gone and whose RHEL issues are fixed (`retire-issue`), as when it
+/// was untagged by other means. For a person to run, as
+/// [`stale_testing`]'s commands are. Empty when there are none.
+fn landed_commands(rows: &[Row]) -> String {
+    let mut in_stock = String::new();
+    let mut closes = false;
+    let mut retire_only = String::new();
+    for r in rows {
+        let open = r.issue_state != "closed";
+        if suggests_untag(r) {
+            in_stock.push_str(&format!(
+                "  cpu-sig-tracker untag {} --release {}\n",
+                r.package, r.release
+            ));
+            if open {
+                closes = true;
+                in_stock.push_str(&format!("  cpu-sig-tracker retire {}\n", r.issue_url));
+            }
+        } else if open && r.suggestion == "retire-issue" {
+            retire_only.push_str(&format!("  cpu-sig-tracker retire {}\n", r.issue_url));
+        }
+    }
+    let mut out = String::new();
+    if !in_stock.is_empty() {
+        let then = if closes {
+            ", then close their tracking issues"
+        } else {
+            ""
+        };
+        out.push_str(&format!(
+            "\nIn stock; to untag the SIG's builds{then}:\n\n{in_stock}"
+        ));
+    }
+    if !retire_only.is_empty() {
+        out.push_str(&format!(
+            "\nNo SIG build left and the RHEL issues fixed; to close the tracking issues:\n\n{retire_only}"
+        ));
+    }
+    out
+}
+
+/// What the report suggests running after its table: [`landed_commands`],
+/// then [`stale_testing`] for the builds a suggested `untag` does not
+/// already take out of `-testing` along with `-release`.
+fn next_commands(rows: &[Row], stale: &[StillInTesting]) -> String {
+    let left: Vec<StillInTesting> = stale
+        .iter()
+        .filter(|s| {
+            !rows
+                .iter()
+                .any(|r| suggests_untag(r) && r.still_in_testing.contains(&s.nvr))
+        })
+        .cloned()
+        .collect();
+    format!("{}{}", landed_commands(rows), stale_testing(&left))
 }
 
 /// The SIG's newest build of a package: the one in `-testing` when it
@@ -2200,6 +2274,7 @@ mod tests {
             stream_nvr: None,
             suggestion: "in-progress",
             landed: None,
+            in_stock: false,
             unbuilt: Vec::new(),
             unbuilt_recent: Vec::new(),
         }
@@ -3110,6 +3185,7 @@ mod tests {
             stream_nvr: None,
             suggestion: "in-testing",
             landed: None,
+            in_stock: false,
             unbuilt: Vec::new(),
             unbuilt_recent: Vec::new(),
         };
@@ -3165,10 +3241,107 @@ mod tests {
             stream_nvr: None,
             suggestion: "untag-candidate",
             landed: None,
+            in_stock: false,
             unbuilt: Vec::new(),
             unbuilt_recent: Vec::new(),
         };
         assert_eq!(format_jira_state(&r), "Closed (Done)");
+    }
+
+    /// A row for the next-commands tests: only what they read is set.
+    fn next_row(
+        release: &str,
+        package: &str,
+        issue_state: &str,
+        suggestion: &'static str,
+        in_stock: bool,
+        still_in_testing: &[&str],
+    ) -> Row {
+        Row {
+            release: release.into(),
+            package: package.into(),
+            issue_state: issue_state.into(),
+            issue_url: next_url(package),
+            mr_url: None,
+            jira: vec![],
+            jira_resolved: false,
+            proposed_updates_nvr: None,
+            proposed_updates_testing_nvr: None,
+            still_in_testing: still_in_testing.iter().map(|s| s.to_string()).collect(),
+            stream_nvr: None,
+            suggestion,
+            landed: None,
+            in_stock,
+            unbuilt: Vec::new(),
+            unbuilt_recent: Vec::new(),
+        }
+    }
+
+    fn next_url(package: &str) -> String {
+        format!("https://gitlab.com/CentOS/proposed_updates/rpms/{package}/-/work_items/1")
+    }
+
+    #[test]
+    fn an_update_in_stock_gets_its_untag_and_retire_commands() {
+        let mesa = "mesa-24.2.8-3~proposed.el10";
+        let cmake = "cmake-3.30.5-3~proposed.el10";
+        let blk = "blktrace-1.2.0-21~proposed.el9";
+        let rows = [
+            next_row("c10s", "cmake", "opened", "in-progress", false, &[cmake]),
+            // In stock, still shipped, and left in -testing too.
+            next_row("c10s", "mesa", "opened", "untag-candidate", true, &[mesa]),
+            // Closed already (--include-closed): the build alone.
+            next_row("c9s", "zstd", "closed", "untag-candidate", true, &[]),
+            // Closed on an inactivity "Done" with nothing saying it is in
+            // stock: untag would refuse, so no command, and its -testing
+            // build is still listed.
+            next_row(
+                "c9s",
+                "blktrace",
+                "closed",
+                "untag-candidate",
+                false,
+                &[blk],
+            ),
+            // Untagged by other means, the issue still open.
+            next_row("c9s", "liburing", "opened", "retire-issue", false, &[]),
+            next_row("c9s", "xz", "opened", "not-in-stock", false, &[]),
+        ];
+        let stale = [
+            ("proposed_updates10s-packages-main-testing", cmake),
+            ("proposed_updates10s-packages-main-testing", mesa),
+            ("proposed_updates9s-packages-main-testing", blk),
+        ]
+        .map(|(tag, nvr)| StillInTesting {
+            nvr: nvr.into(),
+            testing_tag: tag.into(),
+        });
+        assert_eq!(
+            next_commands(&rows, &stale),
+            format!(
+                "\nIn stock; to untag the SIG's builds, then close their tracking issues:\n\n\
+                 \x20 cpu-sig-tracker untag mesa --release c10s\n\
+                 \x20 cpu-sig-tracker retire {}\n\
+                 \x20 cpu-sig-tracker untag zstd --release c9s\n\
+                 \nNo SIG build left and the RHEL issues fixed; to close the tracking issues:\n\n\
+                 \x20 cpu-sig-tracker retire {}\n\
+                 \nReleased but still in -testing; to untag them from -testing:\n\n\
+                 \x20 cbs untag-build proposed_updates10s-packages-main-testing {cmake}\n\
+                 \x20 cbs untag-build proposed_updates9s-packages-main-testing {blk}\n",
+                next_url("mesa"),
+                next_url("liburing"),
+            ),
+            "mesa's -testing build is left to its untag"
+        );
+        // Only closed issues in stock: nothing to close.
+        assert_eq!(
+            landed_commands(&rows[2..3]),
+            "\nIn stock; to untag the SIG's builds:\n\n\
+             \x20 cpu-sig-tracker untag zstd --release c9s\n"
+        );
+        assert_eq!(next_commands(&rows[..1], &[]), "");
+        assert_eq!(landed_commands(&rows[3..4]), "");
+        assert_eq!(landed_commands(&rows[5..]), "");
     }
 
     #[test]
@@ -3193,6 +3366,7 @@ mod tests {
             stream_nvr: None,
             suggestion: "in-progress",
             landed: None,
+            in_stock: false,
             unbuilt: Vec::new(),
             unbuilt_recent: Vec::new(),
         };
@@ -3223,6 +3397,7 @@ mod tests {
             stream_nvr: None,
             suggestion: "—",
             landed: None,
+            in_stock: false,
             unbuilt: Vec::new(),
             unbuilt_recent: Vec::new(),
         };
@@ -3245,6 +3420,7 @@ mod tests {
             stream_nvr: None,
             suggestion: "no-jira",
             landed: None,
+            in_stock: false,
             unbuilt: Vec::new(),
             unbuilt_recent: Vec::new(),
         };
