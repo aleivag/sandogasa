@@ -508,7 +508,7 @@ the issue's comments instead.
 ```sh
 cpu-sig-tracker retire <issue-url | package> [--release cNs] \
     [--reason landed|declined|unanswered|abandoned] [--stock-fix NVR] \
-    [--yes] [--force] [--claim]
+    [--notes TEXT | --notes-file PATH] [--yes] [--force] [--claim]
 ```
 
 Takes the tracking issue's URL, or the package name: a name is
@@ -547,6 +547,11 @@ does the SIG stop carrying it?
 - **abandoned** — the SIG gives up for its own reasons, Bugzilla's
   CANTFIX. Nothing to verify beyond the build being untagged.
 
+Before the reason is asked for, `retire` shows what it found: the MR,
+by its title, with its state and the day it merged; the SIG's and
+stock's builds; and what says the change is in stock, or why that does
+not count.
+
 `--reason` names it; omitted, it is inferred from the MR, stock's
 history and the RHEL issue and offered as the default at a terminal,
 and taken as is with `--yes` (an unattended run with nothing to infer
@@ -570,9 +575,26 @@ audit-trail comment naming the evidence. When the upstream MR is still
 open it is told, in those words, that the SIG has retired the Proposed
 Update; the MR of a change retired without a fix is the SIG's own and
 is closed with that note, saying whether Red Hat declined it, never
-answered, or the SIG withdrew it. A comment on the RHEL issue is not posted yet: it waits on
-Jira write support, and will be made only when a stock commit names
-that RHEL key.
+answered, or the SIG withdrew it.
+
+A change retired as landed, on evidence or your word that you verified
+it (not one only `--force` let through), is also offered to each of
+its RHEL issues still open, as `cbspkg promote` and `ping` announce a
+release: a
+comment saying the SIG retired its update, how the change reached
+stock (the merged MR, linked by its title, or what else says it is
+there), where the SIG tracked it, and that the issue can be closed if
+nothing else is left, with `--notes` or `--notes-file` added as they
+are, in Jira's wiki markup. The comment is shown in full before
+`Proceed?`, then asked about issue by issue before anything is
+written, Enter posting it, and posted once the tracking issue is
+closed. A restricted or resolved issue gets none, nor one already
+told the update was retired, nor any without a Jira token
+(`cpu-sig-tracker config`). Under `--yes`, or without a terminal,
+nothing is posted to Jira, since a comment there cannot be edited
+afterwards, and `--notes` with `--yes` or a reason other than
+`landed` is refused. A second note on the tracking issue then lists
+each RHEL issue with the comment it got, quoted, or why it got none.
 
 It also offers to assign the issue to you as it closes it — triage is
 work worth crediting. `--claim` takes it without asking; `--yes` alone

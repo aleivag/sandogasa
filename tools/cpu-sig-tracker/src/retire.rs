@@ -12,10 +12,17 @@
 //! prompt the user, leave an audit-trail comment, then close.
 //! `--force` skips the condition checks, `--yes` skips the
 //! prompt.
+//!
+//! A change retired as landed is also offered to each of its RHEL
+//! issues still open, through `sandogasa_cbs::rhel_jira` (#303), and
+//! the audit note records which were told, with the comment, and why
+//! the others were not.
 
 use std::process::ExitCode;
 
 use sandogasa_koji::{list_tagged_nvrs, parse_nvr_name};
+
+use sandogasa_cbs::rhel_jira;
 
 use crate::dump_inventory::proposed_updates_tag;
 use crate::gitlab;
@@ -84,6 +91,8 @@ pub struct RetireFacts {
     /// GitLab reports it (`None` when it could not be read).
     pub mr_url: Option<String>,
     pub mr_state: Option<String>,
+    /// The MR's title, when it could be read.
+    pub mr_title: Option<String>,
     /// The SIG's `-release` build and stock's build.
     pub release_nvr: Option<String>,
     pub stream_nvr: Option<String>,
@@ -136,6 +145,37 @@ pub fn suggest_reason(f: &RetireFacts) -> Option<Reason> {
         return Some(Reason::Unanswered);
     }
     f.jira_resolution.as_deref().map(|_| Reason::Abandoned)
+}
+
+/// What was found about the change, for a person to read before
+/// answering why it is retired: its MR, the SIG's and stock's builds,
+/// and what says the change is in stock, or why it does not count.
+pub fn facts_summary(f: &RetireFacts) -> String {
+    let mut out = String::from("\nFound:\n");
+    if let Some(url) = &f.mr_url {
+        let title = match f.mr_title.as_deref().filter(|t| !t.is_empty()) {
+            Some(t) => format!("\"{t}\", "),
+            None => String::new(),
+        };
+        let state = match (f.mr_state.as_deref(), f.fix_on) {
+            (Some("merged"), Some(on)) => format!("merged on {on}"),
+            (Some(state), _) => state.to_string(),
+            (None, _) => "state unknown".to_string(),
+        };
+        out.push_str(&format!("  MR:       {title}{state}\n            {url}\n"));
+    }
+    out.push_str(&format!(
+        "  SIG:      {}\n  stock:    {}\n",
+        f.release_nvr.as_deref().unwrap_or("no build tagged"),
+        f.stream_nvr.as_deref().unwrap_or("unknown")
+    ));
+    let in_stock = match (&f.landed_by, &f.landed_doubt) {
+        (Some(by), _) => format!("yes: {by}"),
+        (None, Some(doubt)) => format!("not counted: {doubt}"),
+        (None, None) => "nothing on record says so".to_string(),
+    };
+    out.push_str(&format!("  in stock: {in_stock}\n\n"));
+    out
 }
 
 /// What has to hold for the reason, beyond the build being untagged:
@@ -208,9 +248,172 @@ pub fn mr_note_body(reason: Reason, f: &RetireFacts, issue_url: &str) -> String 
     )
 }
 
+/// How the change reached stock, for the RHEL issue comment, in Jira's
+/// wiki markup: the merged MR, linked by its title, and the day it
+/// merged; else what says it is in stock, with stock's build when that
+/// does not name it.
+pub fn jira_evidence(f: &RetireFacts) -> String {
+    if f.mr_merged()
+        && let Some(url) = &f.mr_url
+    {
+        let link = match f
+            .mr_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+        {
+            Some(t) => format!("the merge request [{}|{url}]", wiki_text(t)),
+            None => format!("[the merge request|{url}]"),
+        };
+        return match f.fix_on {
+            Some(on) => format!("{link} was merged on {on}"),
+            None => format!("{link} was merged"),
+        };
+    }
+    let by = f.landed_by.as_deref().unwrap_or("it is fixed in stock");
+    match &f.stream_nvr {
+        Some(nvr) if !by.contains(nvr.as_str()) => format!("{by}; stock's build is {nvr}"),
+        _ => by.to_string(),
+    }
+}
+
+/// Asks a yes-or-no question with the answer Enter gives, and returns
+/// the answer, or `None` when the prompt could not be read.
+pub type Ask<'a> = &'a mut dyn FnMut(&str, bool) -> Option<bool>;
+
+/// What became of the comment planned for one RHEL issue, for the note
+/// on the tracking issue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JiraOutcome {
+    /// Posted, with this body.
+    Posted { key: String, body: String },
+    /// The person answered no.
+    Declined { key: String },
+    /// Not asked, so not posted, for this reason: `--yes`, no terminal,
+    /// or a prompt that could not be read.
+    NotAsked { key: String, why: String },
+    /// No comment was planned, for this reason.
+    Skipped { key: String, reason: String },
+    /// Posting failed with this error.
+    Failed { key: String, error: String },
+}
+
+/// One RHEL issue once asked about: a comment to post, or settled
+/// without one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JiraStep {
+    Post(rhel_jira::Plan),
+    Settled(JiraOutcome),
+}
+
+/// Ask about each planned comment, before anything is written:
+/// `ask(question, default)` with the plan's suggestion as the default,
+/// or, with `ask` `None`, nobody is asked and nothing is posted, for
+/// the reason `unasked`, as a comment in Jira cannot be edited
+/// afterwards.
+pub fn ask_jira(
+    plans: Vec<rhel_jira::Plan>,
+    mut ask: Option<Ask<'_>>,
+    unasked: &str,
+) -> Vec<JiraStep> {
+    plans
+        .into_iter()
+        .map(|plan| {
+            let key = plan.key().to_string();
+            if let Some(reason) = plan.reason() {
+                return JiraStep::Settled(JiraOutcome::Skipped { key, reason });
+            }
+            let Some(ask) = ask.as_deref_mut() else {
+                return JiraStep::Settled(JiraOutcome::NotAsked {
+                    key,
+                    why: unasked.to_string(),
+                });
+            };
+            match ask(&format!("Comment on {key}?"), plan.suggested()) {
+                Some(true) => JiraStep::Post(plan),
+                Some(false) => JiraStep::Settled(JiraOutcome::Declined { key }),
+                None => JiraStep::Settled(JiraOutcome::NotAsked {
+                    key,
+                    why: "the prompt could not be read".to_string(),
+                }),
+            }
+        })
+        .collect()
+}
+
+/// Post the comments [`ask_jira`] was told to, with `post`.
+pub fn post_asked(
+    steps: Vec<JiraStep>,
+    mut post: impl FnMut(&rhel_jira::Plan) -> Result<(), String>,
+) -> Vec<JiraOutcome> {
+    steps
+        .into_iter()
+        .map(|step| match step {
+            JiraStep::Settled(o) => o,
+            JiraStep::Post(plan) => {
+                let key = plan.key().to_string();
+                match (post(&plan), plan) {
+                    (Ok(()), rhel_jira::Plan::Post { body, .. }) => {
+                        JiraOutcome::Posted { key, body }
+                    }
+                    (Ok(()), _) => JiraOutcome::Skipped {
+                        key,
+                        reason: "nothing to post".to_string(),
+                    },
+                    (Err(error), _) => JiraOutcome::Failed { key, error },
+                }
+            }
+        })
+        .collect()
+}
+
+/// The note on the tracking issue saying what each RHEL issue was told,
+/// quoted, or why it was not, so the issue keeps that context; empty
+/// when there were none.
+pub fn jira_audit(outcomes: &[JiraOutcome]) -> String {
+    if outcomes.is_empty() {
+        return String::new();
+    }
+    let issues = if outcomes.len() == 1 {
+        "issue"
+    } else {
+        "issues"
+    };
+    let mut out = format!("Comments on the RHEL Jira {issues}:\n\n");
+    for o in outcomes {
+        let line = match o {
+            JiraOutcome::Posted { key, body } => {
+                let quoted: Vec<String> = body
+                    .trim_end()
+                    .lines()
+                    .map(|l| format!("  > {l}").trim_end().to_string())
+                    .collect();
+                format!(
+                    "- {key}: commented ({}):\n\n{}\n",
+                    rhel_jira::browse_url(key),
+                    quoted.join("\n")
+                )
+            }
+            JiraOutcome::Declined { key } => format!("- {key}: no comment, declined at the prompt"),
+            JiraOutcome::NotAsked { key, why } => format!("- {key}: no comment, {why}"),
+            JiraOutcome::Skipped { key, reason } => format!("- {key}: no comment, {reason}"),
+            JiraOutcome::Failed { key, error } => format!("- {key}: the comment failed: {error}"),
+        };
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out.trim_end().to_string()
+}
+
 const KOJI_PROFILE: &str = "cbs";
 
 #[derive(clap::Args)]
+// The shared notes flags, worded for where the notes go here.
+#[command(
+    mut_arg("notes", |a| a.help("Notes to add to the RHEL issue comment, inline")),
+    mut_arg("notes_file", |a| a
+        .help("Read the notes to add to the RHEL issue comment from a file"))
+)]
 pub struct RetireArgs {
     /// Tracking issue URL (`/-/issues/<n>` or `/-/work_items/<n>`),
     /// or a package name, resolved through the SIG's open tracking
@@ -250,6 +453,9 @@ pub struct RetireArgs {
     #[arg(long, help_heading = "Writing")]
     pub force: bool,
 
+    #[command(flatten, next_help_heading = "Writing")]
+    pub notes: sandogasa_cli::NotesArgs,
+
     /// Skip the interactive confirmation prompt.
     #[arg(short, long, help_heading = "Writing")]
     pub yes: bool,
@@ -270,6 +476,17 @@ pub fn run(args: &RetireArgs) -> ExitCode {
 }
 
 pub(crate) fn run_inner(args: &RetireArgs) -> Result<(), Box<dyn std::error::Error>> {
+    // A mistyped notes file fails before anything is read, and notes
+    // that would go nowhere are refused as early.
+    let notes = args.notes.read()?;
+    if notes.is_some() && args.yes {
+        return Err("--notes go into a RHEL issue comment, which --yes never posts".into());
+    }
+    if notes.is_some() && args.reason.is_some_and(|r| r != Reason::Landed) {
+        return Err(
+            "--notes go into the RHEL issue comment, which only --reason landed gets".into(),
+        );
+    }
     let issue_url = resolve_issue(args)?;
     let (_parsed_base, project_path, iid) = gitlab::parse_issue_url(&issue_url)?;
     // parse_issue_url extracts the host from the user-supplied
@@ -324,6 +541,8 @@ pub(crate) fn run_inner(args: &RetireArgs) -> Result<(), Box<dyn std::error::Err
             facts.release_nvr.as_deref().unwrap_or("?")
         );
     }
+    // What the reason is judged on, before it is asked for.
+    print!("{}", facts_summary(&facts));
     let reason = resolve_reason(args, &facts)?;
     // The fix in stock with nothing on record saying so: the operator
     // can say so — naming the stock build that carries it, which goes
@@ -351,6 +570,13 @@ pub(crate) fn run_inner(args: &RetireArgs) -> Result<(), Box<dyn std::error::Err
             facts.landed_by = Some(verified_by_operator(&nvr));
             facts.recorded_fix = Some(nvr);
         }
+    }
+    if notes.is_some() && (reason != Reason::Landed || jira_keys.is_empty()) {
+        return Err(
+            "--notes go into the RHEL issue comment, which only a change retired as landed, with \
+             a RHEL issue, gets"
+                .into(),
+        );
     }
     let label = reason.label(facts.mr_merged());
     let reason_check = reason_check(reason, &facts);
@@ -440,11 +666,53 @@ pub(crate) fn run_inner(args: &RetireArgs) -> Result<(), Box<dyn std::error::Err
     if let Some(line) = &evidence_line {
         println!("  records: {line}");
     }
+    // A change that landed, on evidence or the operator's word, is
+    // offered to its RHEL issues still open; one forced through without
+    // either is not, as a Jira comment cannot be taken back.
+    let jira_plans = if reason == Reason::Landed && facts.landed_by.is_some() {
+        plan_jira(
+            &jira_keys,
+            &facts,
+            package,
+            &release,
+            &issue.web_url,
+            notes.as_deref(),
+            args.verbose,
+        )
+    } else {
+        if reason == Reason::Landed && !jira_keys.is_empty() {
+            println!("  RHEL issues: no comment, as nothing on record says the change is in stock");
+        }
+        Vec::new()
+    };
+    if notes.is_some() && !jira_plans.iter().any(|p| p.reason().is_none()) {
+        eprintln!("warning: no RHEL issue gets a comment, so the notes are not posted");
+    }
+    for plan in &jira_plans {
+        print!("\n{}", plan.describe(crate::ping::JIRA_SET_UP));
+    }
+    if !jira_plans.is_empty() {
+        println!();
+    }
     if !args.yes && !sandogasa_cli::confirm("Proceed?", false)? {
         eprintln!("aborted.");
         return Ok(());
     }
 
+    // Each comment asked about on its own, as `cbspkg promote` does,
+    // before anything is written; posted only once the issue is closed.
+    let jira_steps = {
+        use std::io::IsTerminal;
+        let mut confirm = |q: &str, default: bool| sandogasa_cli::confirm(q, default).ok();
+        let (ask, unasked): (Option<Ask<'_>>, _) = if args.yes {
+            (None, "--yes posts nothing to Jira")
+        } else if !std::io::stdin().is_terminal() {
+            (None, "no terminal to confirm the comment at")
+        } else {
+            (Some(&mut confirm), "")
+        };
+        ask_jira(jira_plans, ask, unasked)
+    };
     let note = compose_audit_note(
         &jira_keys,
         &jira_check.check,
@@ -538,6 +806,17 @@ pub(crate) fn run_inner(args: &RetireArgs) -> Result<(), Box<dyn std::error::Err
     if mr_open && let Some(url) = &facts.mr_url {
         tell_mr(url, reason, &facts, &issue.web_url, close_mr, args.verbose);
     }
+
+    // The RHEL issues last, once the update is retired, and what each
+    // was told goes on the tracking issue.
+    let mut jira = None;
+    let outcomes = post_asked(jira_steps, |plan| post_jira(&mut jira, plan));
+    let told = jira_audit(&outcomes);
+    if !told.is_empty()
+        && let Err(e) = client.add_note(iid, &told)
+    {
+        eprintln!("warning: could not record on the issue what the RHEL issues were told: {e}");
+    }
     Ok(())
 }
 
@@ -574,6 +853,7 @@ fn gather_facts(
         jira_unanswered: jira.unanswered,
         mr_url: landed.mr_url,
         mr_state: landed.mr_state,
+        mr_title: landed.mr_title,
         landed_by: landed.by,
         landed_doubt: landed.doubt,
         fix_on: landed.on,
@@ -842,6 +1122,85 @@ fn untag_command(package: &str, release: &str) -> String {
     format!("cpu-sig-tracker untag {package} --release {release}")
 }
 
+/// `text` made safe inside a Jira wiki link: what would end the link or
+/// open a macro taken out, what would format escaped, and whitespace
+/// runs made one space.
+fn wiki_text(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        match c {
+            '[' | ']' | '|' | '{' | '}' => out.push(' '),
+            '*' | '_' | '+' | '^' | '~' => {
+                out.push('\\');
+                out.push(c);
+            }
+            c => out.push(c),
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The comment each RHEL issue would get on the change retired as
+/// landed, read a few at a time; without a Jira token nothing is read,
+/// and every issue is planned no comment, for that reason.
+fn plan_jira(
+    keys: &[String],
+    facts: &RetireFacts,
+    package: &str,
+    release: &str,
+    tracking_url: &str,
+    notes: Option<&str>,
+    verbose: bool,
+) -> Vec<rhel_jira::Plan> {
+    if keys.is_empty() {
+        return Vec::new();
+    }
+    let body =
+        rhel_jira::retired_comment(package, release, &jira_evidence(facts), tracking_url, notes);
+    let can_post = crate::jira::logged_in();
+    let found: Vec<_> = if can_post {
+        if verbose {
+            eprintln!(
+                "[cpu-sig-tracker] reading {} and their comments in Jira",
+                keys.join(", ")
+            );
+        }
+        sandogasa_cli::block_on(crate::ping::read_jira(keys.to_vec()))
+            .unwrap_or_else(|e| keys.iter().map(|_| Err(e.clone())).collect())
+    } else {
+        keys.iter().map(|_| Ok(None)).collect()
+    };
+    keys.iter()
+        .zip(found)
+        .map(|(key, found)| {
+            rhel_jira::plan_retired(key, tracking_url, body.clone(), found, can_post)
+        })
+        .collect()
+}
+
+/// Post one planned comment on the client in `jira`, logging in on the
+/// first, and say how it went.
+fn post_jira(
+    jira: &mut Option<Result<sandogasa_jira::JiraClient, String>>,
+    plan: &rhel_jira::Plan,
+) -> Result<(), String> {
+    let client =
+        jira.get_or_insert_with(|| sandogasa_cli::block_on(crate::jira::client()).and_then(|r| r));
+    let posted = match client {
+        Ok(c) => sandogasa_cli::block_on(rhel_jira::post(c, plan)).and_then(|r| r),
+        Err(e) => Err(e.clone()),
+    };
+    match &posted {
+        Ok(()) => println!(
+            "Commented on {}: {}",
+            plan.key(),
+            rhel_jira::browse_url(plan.key())
+        ),
+        Err(e) => eprintln!("warning: could not comment on {}: {e}", plan.key()),
+    }
+    posted
+}
+
 fn compose_audit_note(
     jira_keys: &[String],
     jira_check: &Check,
@@ -978,6 +1337,7 @@ mod tests {
         RetireFacts {
             mr_url: Some("https://gitlab.example/rpms/x/-/merge_requests/1".into()),
             mr_state: mr_state.map(str::to_string),
+            mr_title: None,
             release_nvr: release.map(str::to_string),
             stream_nvr: stream.map(str::to_string),
             landed_by: None,
@@ -1086,6 +1446,7 @@ mod tests {
             yes,
             force: false,
             claim,
+            notes: Default::default(),
             verbose: false,
         }
     }
@@ -1117,6 +1478,332 @@ mod tests {
         assert_eq!(release_from_labels(&labels).as_deref(), Some("c10s"));
         let none: Vec<String> = ["bugfix", "cs", "c1x0s"].map(str::to_string).into();
         assert_eq!(release_from_labels(&none), None);
+    }
+
+    #[test]
+    fn the_rhel_issue_hears_how_the_change_reached_stock() {
+        let merged = RetireFacts {
+            mr_url: Some("https://gitlab.com/x/-/merge_requests/970".into()),
+            mr_state: Some("merged".into()),
+            mr_title: Some("Add [mesa]-vulkan-drivers | all".into()),
+            fix_on: chrono::NaiveDate::from_ymd_opt(2025, 9, 26),
+            landed_by: Some("MR merged".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            jira_evidence(&merged),
+            "the merge request [Add mesa -vulkan-drivers all|https://gitlab.com/x/-/\
+             merge_requests/970] was merged on 2025-09-26"
+        );
+        let untitled = RetireFacts {
+            mr_title: None,
+            fix_on: None,
+            ..merged
+        };
+        assert_eq!(
+            jira_evidence(&untitled),
+            "[the merge request|https://gitlab.com/x/-/merge_requests/970] was merged"
+        );
+        let commit = RetireFacts {
+            landed_by: Some("stock commit 1ed60cec (CVE fix) names CVE-2026-1".into()),
+            stream_nvr: Some("ghostscript-10.0-2.el10".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            jira_evidence(&commit),
+            "stock commit 1ed60cec (CVE fix) names CVE-2026-1; stock's build is \
+             ghostscript-10.0-2.el10"
+        );
+        let verified = RetireFacts {
+            landed_by: Some("verified by me: stock x-1.el10 carries the fix".into()),
+            stream_nvr: Some("x-1.el10".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            jira_evidence(&verified),
+            "verified by me: stock x-1.el10 carries the fix"
+        );
+        assert_eq!(
+            jira_evidence(&RetireFacts::default()),
+            "it is fixed in stock"
+        );
+    }
+
+    #[test]
+    fn the_evidence_is_shown_before_the_reason_is_asked() {
+        let merged = RetireFacts {
+            mr_url: Some("https://gitlab.com/x/-/merge_requests/970".into()),
+            mr_state: Some("merged".into()),
+            mr_title: Some("Add mesa-vulkan-drivers to all architectures".into()),
+            fix_on: chrono::NaiveDate::from_ymd_opt(2025, 9, 26),
+            stream_nvr: Some("mesa-26.1.1-2.el10".into()),
+            landed_by: Some("MR merged".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            facts_summary(&merged),
+            "\nFound:\n\
+             \x20 MR:       \"Add mesa-vulkan-drivers to all architectures\", merged on 2025-09-26\n\
+             \x20           https://gitlab.com/x/-/merge_requests/970\n\
+             \x20 SIG:      no build tagged\n\
+             \x20 stock:    mesa-26.1.1-2.el10\n\
+             \x20 in stock: yes: MR merged\n\n"
+        );
+        let doubted = RetireFacts {
+            mr_url: Some("u".into()),
+            mr_state: Some("opened".into()),
+            landed_doubt: Some("stock does not carry a.patch".into()),
+            ..Default::default()
+        };
+        let text = facts_summary(&doubted);
+        assert!(text.contains("  MR:       opened\n"), "{text}");
+        assert!(text.contains("  stock:    unknown\n"), "{text}");
+        assert!(
+            text.contains("not counted: stock does not carry a.patch"),
+            "{text}"
+        );
+        let none = facts_summary(&RetireFacts::default());
+        assert!(!none.contains("MR:"), "{none}");
+        assert!(
+            none.contains("in stock: nothing on record says so"),
+            "{none}"
+        );
+    }
+
+    #[test]
+    fn notes_that_would_go_nowhere_are_refused_before_anything_is_read() {
+        let with = |yes: bool, reason: Option<Reason>| RetireArgs {
+            reason,
+            notes: {
+                let mut n = sandogasa_cli::NotesArgs::default();
+                n.notes = Some("n".into());
+                n
+            },
+            ..args(false, yes)
+        };
+        let err = run_inner(&with(true, None)).unwrap_err().to_string();
+        assert!(err.contains("--yes never posts"), "{err}");
+        let err = run_inner(&with(false, Some(Reason::Abandoned)))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("only --reason landed"), "{err}");
+    }
+
+    #[test]
+    fn an_mr_title_cannot_break_out_of_its_jira_link() {
+        assert_eq!(
+            wiki_text("Add {mesa}  for *all* arches_x ^1 +u+ ~p"),
+            "Add mesa for \\*all\\* arches\\_x \\^1 \\+u\\+ \\~p"
+        );
+    }
+
+    fn post_plan(key: &str) -> rhel_jira::Plan {
+        let issue: sandogasa_jira::Issue = serde_json::from_value(json!({
+            "key": key,
+            "fields": {
+                "summary": "s",
+                "status": {"name": "New"},
+            }
+        }))
+        .unwrap();
+        rhel_jira::plan(
+            key,
+            "n",
+            format!("BODY {key}\nline two"),
+            Ok(Some((issue, vec![]))),
+            true,
+        )
+    }
+
+    #[test]
+    fn each_rhel_comment_is_asked_about_first_and_posted_after() {
+        let skipped = rhel_jira::plan_retired("RHEL-5", "u", "B".into(), Ok(None), false);
+        let plans = || {
+            vec![
+                post_plan("RHEL-1"),
+                post_plan("RHEL-2"),
+                post_plan("RHEL-3"),
+                post_plan("RHEL-4"),
+                skipped.clone(),
+            ]
+        };
+        let mut asked = Vec::new();
+        let mut ask = |q: &str, default: bool| {
+            asked.push((q.to_string(), default));
+            match q {
+                "Comment on RHEL-2?" => Some(false),
+                // The prompt could not be read, as on a closed terminal.
+                "Comment on RHEL-4?" => None,
+                _ => Some(true),
+            }
+        };
+        let steps = ask_jira(plans(), Some(&mut ask), "");
+        assert_eq!(asked.len(), 4, "the skip is not asked about");
+        assert!(
+            asked.iter().all(|(_, d)| *d),
+            "an open issue defaults to yes"
+        );
+        let mut posted = Vec::new();
+        let outcomes = post_asked(steps, |p| {
+            posted.push(p.key().to_string());
+            if p.key() == "RHEL-3" {
+                Err("HTTP 500".to_string())
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(posted, ["RHEL-1", "RHEL-3"]);
+        assert_eq!(
+            outcomes,
+            [
+                JiraOutcome::Posted {
+                    key: "RHEL-1".into(),
+                    body: "BODY RHEL-1\nline two".into()
+                },
+                JiraOutcome::Declined {
+                    key: "RHEL-2".into()
+                },
+                JiraOutcome::Failed {
+                    key: "RHEL-3".into(),
+                    error: "HTTP 500".into()
+                },
+                JiraOutcome::NotAsked {
+                    key: "RHEL-4".into(),
+                    why: "the prompt could not be read".into()
+                },
+                JiraOutcome::Skipped {
+                    key: "RHEL-5".into(),
+                    reason: "no Jira token".into()
+                },
+            ]
+        );
+        assert_eq!(
+            jira_audit(&outcomes),
+            "Comments on the RHEL Jira issues:\n\n\
+             - RHEL-1: commented (https://redhat.atlassian.net/browse/RHEL-1):\n\n\
+             \x20 > BODY RHEL-1\n\
+             \x20 > line two\n\n\
+             - RHEL-2: no comment, declined at the prompt\n\
+             - RHEL-3: the comment failed: HTTP 500\n\
+             - RHEL-4: no comment, the prompt could not be read\n\
+             - RHEL-5: no comment, no Jira token"
+        );
+        // Nobody to ask: nothing is posted, as a Jira comment cannot be
+        // edited afterwards.
+        let unasked = post_asked(
+            ask_jira(plans(), None, "--yes posts nothing to Jira"),
+            |_| panic!("posted unasked"),
+        );
+        assert_eq!(
+            unasked[0],
+            JiraOutcome::NotAsked {
+                key: "RHEL-1".into(),
+                why: "--yes posts nothing to Jira".into()
+            }
+        );
+        assert!(
+            jira_audit(&unasked[..1])
+                .starts_with("Comments on the RHEL Jira issue:\n\n- RHEL-1: no comment, --yes")
+        );
+        assert_eq!(jira_audit(&[]), "");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn each_rhel_issue_is_read_and_planned_a_comment_or_none() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start());
+        let tracking = "https://gitlab.com/CentOS/proposed_updates/rpms/mesa/-/work_items/1";
+        rt.block_on(async {
+            for (key, fields) in [
+                ("RHEL-1", json!({"summary": "s", "status": {"name": "New"}})),
+                (
+                    "RHEL-2",
+                    json!({"summary": "s", "status": {"name": "Closed"},
+                           "resolution": {"name": "Done"}}),
+                ),
+            ] {
+                Mock::given(method("GET"))
+                    .and(wiremock_path(format!("/rest/api/2/issue/{key}")))
+                    .respond_with(
+                        ResponseTemplate::new(200)
+                            .set_body_json(json!({"key": key, "fields": fields})),
+                    )
+                    .mount(&server)
+                    .await;
+                Mock::given(method("GET"))
+                    .and(wiremock_path(format!("/rest/api/2/issue/{key}/comment")))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                        "startAt": 0, "maxResults": 50, "total": 0, "comments": [],
+                    })))
+                    .mount(&server)
+                    .await;
+            }
+        });
+        let dir = tempdir().unwrap();
+        let _guard = EnvGuard::new(&[
+            ("JIRA_TOKEN", "pat"),
+            ("JIRA_EMAIL", ""),
+            ("XDG_CONFIG_HOME", &dir.path().to_string_lossy()),
+            ("CPU_SIG_TRACKER_JIRA_BASE", &server.uri()),
+        ]);
+        let facts = RetireFacts {
+            mr_url: Some("https://gitlab.com/x/-/merge_requests/970".into()),
+            mr_state: Some("merged".into()),
+            ..Default::default()
+        };
+        let keys = ["RHEL-1".to_string(), "RHEL-2".to_string()];
+        let plans = plan_jira(
+            &keys,
+            &facts,
+            "mesa",
+            "c10s",
+            tracking,
+            Some("By the compose."),
+            true,
+        );
+        assert!(
+            matches!(&plans[0], rhel_jira::Plan::Post { key, body, closed: None, .. }
+                if key == "RHEL-1" && body.contains("By the compose.")
+                    && body.contains("[the merge request|https://gitlab.com/x/-/merge_requests/970]")),
+            "{plans:?}"
+        );
+        assert_eq!(plans[1].reason().as_deref(), Some("already Closed (Done)"));
+        rt.block_on(
+            Mock::given(method("POST"))
+                .and(wiremock_path("/rest/api/2/issue/RHEL-1/comment"))
+                .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id": "1"})))
+                .expect(1)
+                .mount(&server),
+        );
+        let mut jira = None;
+        assert_eq!(post_jira(&mut jira, &plans[0]), Ok(()));
+        // A failure is returned, and the client is kept for the next.
+        let missing = rhel_jira::plan(
+            "RHEL-9",
+            "n",
+            "B".into(),
+            Ok(Some((
+                serde_json::from_value(
+                    json!({"key": "RHEL-9", "fields": {"summary": "s", "status": {"name": "New"}}}),
+                )
+                .unwrap(),
+                vec![],
+            ))),
+            true,
+        );
+        assert!(post_jira(&mut jira, &missing).is_err());
+        assert!(matches!(jira, Some(Ok(_))));
+        rt.block_on(server.verify());
+        // Without a token nothing is read.
+        let _anonymous = EnvGuard::new(&[("JIRA_TOKEN", "")]);
+        let plans = plan_jira(&keys, &facts, "mesa", "c10s", tracking, None, false);
+        assert!(
+            plans
+                .iter()
+                .all(|p| p.reason().as_deref() == Some("no Jira token"))
+        );
+        assert!(plan_jira(&[], &facts, "mesa", "c10s", tracking, None, false).is_empty());
     }
 
     #[test]
@@ -1153,7 +1840,9 @@ mod tests {
     use crate::test_support::{EnvGuard, install_fake_bin};
     use serde_json::json;
     use tempfile::tempdir;
-    use wiremock::matchers::{body_partial_json, method, path as wiremock_path};
+    use wiremock::matchers::{
+        body_partial_json, body_string_contains, method, path as wiremock_path,
+    };
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     const RETIRE_ISSUE_BODY: &str = "\
@@ -1187,7 +1876,8 @@ mod tests {
                 .mount(&server)
                 .await;
 
-            // JIRA lookup — resolved as Done.
+            // JIRA lookup — resolved as Done, with a fix version, so the
+            // change counts as landed.
             Mock::given(method("GET"))
                 .and(wiremock_path("/rest/api/2/issue/RHEL-1"))
                 .respond_with(ResponseTemplate::new(200).set_body_json(json!({
@@ -1196,18 +1886,32 @@ mod tests {
                         "summary": "s",
                         "status": { "name": "Closed" },
                         "resolution": { "name": "Done" },
+                        "fixVersions": [{ "name": "rhel-10.1" }],
                         "resolutiondate": "2026-04-20T12:00:00.000+0000"
                     }
                 })))
                 .mount(&server)
                 .await;
 
-            // Audit note POST.
+            // Audit note POST, then the note on what the RHEL issues
+            // were told, once the issue is closed.
             Mock::given(method("POST"))
                 .and(wiremock_path(
                     "/api/v4/projects/CentOS%2Fproposed_updates%2Frpms%2Fxz/issues/1/notes",
                 ))
+                .and(body_string_contains("Closing via"))
                 .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id": 1})))
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(wiremock_path(
+                    "/api/v4/projects/CentOS%2Fproposed_updates%2Frpms%2Fxz/issues/1/notes",
+                ))
+                .and(body_string_contains(
+                    "Comments on the RHEL Jira issue:\\n\\n- RHEL-1: no comment, no Jira token",
+                ))
+                .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id": 2})))
                 .expect(1)
                 .mount(&server)
                 .await;
@@ -1292,6 +1996,8 @@ mod tests {
             // The developer's own config must not leak into a test.
             ("XDG_CONFIG_HOME", &dir.path().to_string_lossy()),
             ("CPU_SIG_TRACKER_GITLAB_BASE", &server.uri()),
+            ("JIRA_TOKEN", ""),
+            ("JIRA_EMAIL", ""),
             ("CPU_SIG_TRACKER_JIRA_BASE", &server.uri()),
             ("PATH", &new_path),
         ]);
@@ -1304,6 +2010,7 @@ mod tests {
             yes: true,
             force: false,
             claim: false,
+            notes: Default::default(),
             verbose: false,
         };
         run_inner(&args).expect("retire succeeds");
@@ -1426,6 +2133,7 @@ mod tests {
             yes: true,
             force: false,
             claim: true,
+            notes: Default::default(),
             verbose: false,
         };
         run_inner(&args).expect("retire succeeds");

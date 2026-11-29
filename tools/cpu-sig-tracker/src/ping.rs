@@ -345,7 +345,7 @@ pub enum Target {
 
 /// The command that sets up the Jira token, for the hint on a missing
 /// one.
-const JIRA_SET_UP: &str = "cpu-sig-tracker config";
+pub(crate) const JIRA_SET_UP: &str = "cpu-sig-tracker config";
 
 fn author(n: &Note) -> &str {
     n.author.as_ref().map_or("", |a| a.username.as_str())
@@ -984,7 +984,7 @@ fn plan_jira(rows: &mut [Row], jobs: Vec<JiraJob>, verbose: bool) {
 /// Each of `keys` and its comments, in order, read on one client with
 /// at most [`JIRA_JOBS`] in flight. A client that cannot be built fails
 /// every read the same way.
-async fn read_jira(
+pub(crate) async fn read_jira(
     keys: Vec<String>,
 ) -> Vec<Result<Option<(sandogasa_jira::Issue, Vec<sandogasa_jira::Comment>)>, String>> {
     let client = match crate::jira::client().await {

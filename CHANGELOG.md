@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+### cpu-sig-tracker retire offers to tell the RHEL issues still open that the change landed
+
+A RHEL issue could stay open long after what it asked for had shipped,
+as nothing updated it: on 2026-11-29, RHEL-86174 was still New, though
+pungi-centos MR !970, which ships `mesa-vulkan-drivers` on every
+architecture in CentOS Stream 10, had merged on 2025-09-26, and the
+SIG was retiring its interim mesa build. `retire` read the RHEL issues
+to check its reason but never wrote to them. Retiring a change as
+landed now offers each of its RHEL issues still open a comment saying
+the SIG retired its update, how the change reached stock (the merged
+MR by its title, or the stock commit or build that carries it; the MR
+is the one the tracking issue names, in whatever GitLab project, such
+as the pungi-centos compose configuration for mesa), where
+the SIG tracked it, and that the issue can be closed, with the
+person's `--notes` or `--notes-file` added. Each is shown in full and
+asked about at a terminal before anything is written, Enter posting
+it, and posted once the tracking issue is closed; restricted and
+resolved issues, ones already told, and a change only `--force` let
+through as landed get none, and `--yes` posts nothing to Jira. A
+second note on the tracking issue lists what each RHEL issue was
+told, quoted, or why it was not. The reason prompt was asked with
+none of what `retire` had found shown, so the default had to be taken
+on trust; it now follows a summary of the MR (title, state, the day
+it merged), the SIG's and stock's builds, and what says the change is
+in stock, or why that does not count. `sandogasa-cbs` gains
+`rhel_jira::retired_comment` and `plan_retired`, and
+`rhel_jira::Skip::Resolved` for a resolved issue left alone. Resolves
+#303.
+
 ### cpu-sig-tracker status gives the untag and retire commands for updates in stock
 
 `status` marked an update whose change had reached stock as

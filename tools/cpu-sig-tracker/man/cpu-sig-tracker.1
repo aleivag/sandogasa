@@ -1,6 +1,6 @@
 .ie \n(.g .ds Aq \(aq
 .el .ds Aq '
-.TH cpu-sig-tracker 1 2026-11-28 "sandogasa 0.29.0" "Sandogasa Manual"
+.TH cpu-sig-tracker 1 2026-11-29 "sandogasa 0.29.0" "Sandogasa Manual"
 .SH NAME
 cpu\-sig\-tracker \- Track CentOS Proposed Updates SIG package state across Koji, GitLab and JIRA
 .SH SYNOPSIS
@@ -372,7 +372,7 @@ Emit a machine\-readable JSON array instead of a table
 \fB\-v\fR, \fB\-\-verbose\fR
 Print progress to stderr
 .SS cpu-sig-tracker retire
-\fBcpu\-sig\-tracker retire\fR [\fB\-\-release\fR] [\fB\-\-reason\fR] [\fB\-\-stock\-fix\fR] [\fB\-\-claim\fR] [\fB\-\-force\fR] [\fB\-y\fR|\fB\-\-yes\fR] [\fB\-v\fR|\fB\-\-verbose\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIISSUE\fR>
+\fBcpu\-sig\-tracker retire\fR [\fB\-\-release\fR] [\fB\-\-reason\fR] [\fB\-\-stock\-fix\fR] [\fB\-\-claim\fR] [\fB\-\-force\fR] [\fB\-\-notes\fR] [\fB\-\-notes\-file\fR] [\fB\-y\fR|\fB\-\-yes\fR] [\fB\-v\fR|\fB\-\-verbose\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIISSUE\fR>
 .PP
 Close a tracking issue for a reason — landed, superseded or abandoned — labeling it, telling the MR, closing the MR of an abandoned change
 .TP
@@ -415,6 +415,12 @@ Without this you are asked, unless \-y is given: a non\-interactive run must not
 .TP
 \fB\-\-force\fR
 Skip the precondition checks (build untagged, and what the reason needs). Use when the tool can\*(Aqt reach Koji/GitLab or when you\*(Aqre sure the conditions hold
+.TP
+\fB\-\-notes\fR \fI<TEXT>\fR
+Notes to add to the RHEL issue comment, inline
+.TP
+\fB\-\-notes\-file\fR \fI<PATH>\fR
+Read the notes to add to the RHEL issue comment from a file
 .TP
 \fB\-y\fR, \fB\-\-yes\fR
 Skip the interactive confirmation prompt

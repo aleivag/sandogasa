@@ -145,6 +145,12 @@ issue), and `plan` decides from what `look_up` read whether to post it:
 not on a restricted issue, one with a security level, nor when an
 earlier comment already names the build, nor without a token to post
 with. `Plan::describe` shows the decision and `post` posts the comment.
+When the SIG retires an update because its change is in CentOS Stream,
+`retired_comment` drafts the comment telling a RHEL issue so (how the
+change got there, the tracking issue, and that the issue can be
+closed), and `plan_retired` decides as `plan` does, also leaving a
+resolved issue alone, and one with a comment already saying the update
+was retired.
 The caller logs in (`sandogasa_jira::JiraClient::for_site`) and blocks
 on the futures (`sandogasa_cli::block_on`).
 

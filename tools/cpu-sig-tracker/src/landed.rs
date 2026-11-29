@@ -25,6 +25,8 @@ pub struct Landed {
     /// reports it (`None` when it could not be read).
     pub mr_url: Option<String>,
     pub mr_state: Option<String>,
+    /// The MR's title, when it could be read.
+    pub mr_title: Option<String>,
     /// What says the change is in stock, when something does.
     pub by: Option<String>,
     /// Why it does not count as landed although something might have
@@ -358,6 +360,7 @@ pub fn landed(
     });
     Landed {
         mr_url,
+        mr_title: (!mr_title.is_empty()).then_some(mr_title),
         mr_state,
         by: d.by,
         doubt: d.doubt,

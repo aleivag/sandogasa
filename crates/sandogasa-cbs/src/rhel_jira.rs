@@ -17,6 +17,11 @@
 //! the issue was rejected, or fixed by a newer CentOS Stream compose,
 //! when the comment would only mislead. Reading and posting go through
 //! [`sandogasa_jira`]; the caller logs in and blocks on the futures.
+//!
+//! The SIG also tells an issue still open when it retires a Proposed
+//! Update because the change is in CentOS Stream (#303), as nothing
+//! else may: the change can reach stock outside the issue's own
+//! process, as a compose change did for RHEL-86174.
 
 use sandogasa_jira::{Comment, Issue, JiraClient};
 
@@ -60,6 +65,9 @@ pub enum Skip {
     NoToken,
     /// The issue could not be read: the error, rendered.
     Lookup(String),
+    /// It is resolved already, with this status and resolution, so
+    /// there is nothing to ask of it.
+    Resolved(String),
 }
 
 impl Plan {
@@ -97,6 +105,7 @@ impl Plan {
             Skip::NotVisible => "not visible to this account".to_string(),
             Skip::NoToken => "no Jira token".to_string(),
             Skip::Lookup(e) => format!("could not be read: {e}"),
+            Skip::Resolved(state) => format!("already {state}"),
         })
     }
 
@@ -142,6 +151,7 @@ impl Plan {
                          sandogasa tools share)"
                     ),
                     Skip::Lookup(e) => format!("it could not be read: {e}"),
+                    Skip::Resolved(state) => format!("it is {state} already"),
                 };
                 format!("No comment on {key}: {why}.\n")
             }
@@ -199,6 +209,36 @@ pub fn comment(
     )
 }
 
+/// The words [`retired_comment`] opens with, which [`plan_retired`]
+/// looks for to tell whether an issue was told already.
+const RETIRED: &str = "has retired its Proposed Update";
+
+/// The comment telling a RHEL issue that the SIG retired its Proposed
+/// Update of `package` for `release` (`c10s`) because the change is in
+/// CentOS Stream, in Jira's wiki markup: `evidence` says how it got
+/// there (`[its merge request|…] was merged on 2025-09-26`), then the
+/// person's own `notes`, posted as they are, the SIG's tracking issue,
+/// and that the issue can be closed if nothing else is left.
+pub fn retired_comment(
+    package: &str,
+    release: &str,
+    evidence: &str,
+    tracking_url: &str,
+    notes: Option<&str>,
+) -> String {
+    let stream = release.trim_start_matches('c').trim_end_matches('s');
+    let notes = match notes.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => format!("\n\n{n}\n\n"),
+        None => " ".to_string(),
+    };
+    format!(
+        "The CentOS Proposed Updates SIG {RETIRED} of {package} for CentOS Stream {stream}, as \
+         the change is in CentOS Stream: {evidence}.{notes}The SIG tracked the update in \
+         [its tracking issue|{tracking_url}]. If nothing else is left to do here, this issue \
+         can be closed.\n"
+    )
+}
+
 /// Whether `body`, a comment as Jira gives it back, names `nvr` as a
 /// whole: not as the start of a longer NVR (`…el10_1`), and whatever
 /// backslash escapes Jira added in turning the comment back into wiki
@@ -232,42 +272,40 @@ pub fn plan(
     looked_up: Result<Option<(Issue, Vec<Comment>)>, String>,
     can_post: bool,
 ) -> Plan {
-    let skip = |reason| Plan::Skip {
-        key: key.to_string(),
-        nvr: nvr.to_string(),
-        reason,
-    };
-    let (issue, comments) = match looked_up {
-        Err(e) => return skip(Skip::Lookup(e)),
-        Ok(None) if !can_post => return skip(Skip::NoToken),
-        Ok(None) => return skip(Skip::NotVisible),
-        Ok(Some(found)) => found,
-    };
-    if let Some(level) = issue.security_level() {
-        return skip(Skip::Restricted(level.to_string()));
-    }
-    if let Some(c) = comments.iter().find(|c| mentions(&c.body, nvr)) {
-        return skip(Skip::Mentioned {
-            by: c.author.as_ref().map(|a| a.display_name.clone()),
-            on: c
-                .created
-                .as_deref()
-                .and_then(|t| t.get(..10))
-                .map(String::from),
-        });
-    }
-    if !can_post {
-        return skip(Skip::NoToken);
-    }
-    let closed = issue
-        .resolution()
-        .map(|r| format!("{} ({r})", issue.status()));
-    Plan::Post {
-        key: key.to_string(),
-        nvr: nvr.to_string(),
+    plan_with(
+        key,
+        nvr,
         body,
-        closed,
-    }
+        looked_up,
+        can_post,
+        |c| mentions(c, nvr),
+        false,
+    )
+}
+
+/// What to do on the issue `key` about the SIG retiring the update
+/// `tracking_url` tracks, as [`plan`] does about a release, with a
+/// [`retired_comment`] as `body`. The plan's `nvr` is `tracking_url`.
+/// An issue resolved already is left alone, and so is one with a
+/// comment saying the update was retired and naming its tracking issue,
+/// by either form of its URL.
+pub fn plan_retired(
+    key: &str,
+    tracking_url: &str,
+    body: String,
+    looked_up: Result<Option<(Issue, Vec<Comment>)>, String>,
+    can_post: bool,
+) -> Plan {
+    // GitLab gives a work item's page as `/-/issues/N` or
+    // `/-/work_items/N`; a comment naming either names the issue.
+    let forms = [
+        tracking_url.to_string(),
+        tracking_url.replace("/-/issues/", "/-/work_items/"),
+        tracking_url.replace("/-/work_items/", "/-/issues/"),
+    ];
+    let told =
+        |c: &str| c.replace('\\', "").contains(RETIRED) && forms.iter().any(|u| mentions(c, u));
+    plan_with(key, tracking_url, body, looked_up, can_post, told, true)
 }
 
 /// Read the issue `key` and its comments, for [`plan`]: `Ok(None)` when
@@ -288,6 +326,59 @@ pub async fn post(client: &JiraClient, plan: &Plan) -> Result<(), String> {
     match plan {
         Plan::Post { key, body, .. } => client.add_comment(key, body).await.map(|_| ()),
         Plan::Skip { .. } => Ok(()),
+    }
+}
+
+/// [`plan`] and [`plan_retired`]: `named` says whether a comment's
+/// body already says what `body` would, and `skip_resolved` leaves a
+/// resolved issue alone rather than planning a comment with its state.
+fn plan_with(
+    key: &str,
+    nvr: &str,
+    body: String,
+    looked_up: Result<Option<(Issue, Vec<Comment>)>, String>,
+    can_post: bool,
+    named: impl Fn(&str) -> bool,
+    skip_resolved: bool,
+) -> Plan {
+    let skip = |reason| Plan::Skip {
+        key: key.to_string(),
+        nvr: nvr.to_string(),
+        reason,
+    };
+    let (issue, comments) = match looked_up {
+        Err(e) => return skip(Skip::Lookup(e)),
+        Ok(None) if !can_post => return skip(Skip::NoToken),
+        Ok(None) => return skip(Skip::NotVisible),
+        Ok(Some(found)) => found,
+    };
+    if let Some(level) = issue.security_level() {
+        return skip(Skip::Restricted(level.to_string()));
+    }
+    let closed = issue
+        .resolution()
+        .map(|r| format!("{} ({r})", issue.status()));
+    if skip_resolved && let Some(state) = closed {
+        return skip(Skip::Resolved(state));
+    }
+    if let Some(c) = comments.iter().find(|c| named(&c.body)) {
+        return skip(Skip::Mentioned {
+            by: c.author.as_ref().map(|a| a.display_name.clone()),
+            on: c
+                .created
+                .as_deref()
+                .and_then(|t| t.get(..10))
+                .map(String::from),
+        });
+    }
+    if !can_post {
+        return skip(Skip::NoToken);
+    }
+    Plan::Post {
+        key: key.to_string(),
+        nvr: nvr.to_string(),
+        body,
+        closed,
     }
 }
 
@@ -409,6 +500,76 @@ mod tests {
             comment(NVR, "c10s", "rsync", None, Some(" \n")),
             comment(NVR, "c10s", "rsync", None, None)
         );
+    }
+
+    const TRACKING: &str = "https://gitlab.com/CentOS/proposed_updates/rpms/mesa/-/work_items/1";
+
+    fn retired(found: Result<Option<(Issue, Vec<Comment>)>, String>) -> Plan {
+        plan_retired("RHEL-306261", TRACKING, "BODY".into(), found, true)
+    }
+
+    #[test]
+    fn the_retirement_comment_says_how_the_change_reached_stock() {
+        let evidence = "[Add mesa-vulkan-drivers to all architectures|https://gitlab.com/x/-/\
+                        merge_requests/970] was merged on 2025-09-26";
+        assert_eq!(
+            retired_comment("mesa", "c10s", evidence, TRACKING, None),
+            format!(
+                "The CentOS Proposed Updates SIG has retired its Proposed Update of mesa for \
+                 CentOS Stream 10, as the change is in CentOS Stream: {evidence}. The SIG \
+                 tracked the update in [its tracking issue|{TRACKING}]. If nothing else is \
+                 left to do here, this issue can be closed.\n"
+            )
+        );
+        let noted = retired_comment(
+            "mesa",
+            "c10s",
+            "e",
+            TRACKING,
+            Some(" Shipped by the compose.\n"),
+        );
+        assert!(
+            noted.contains("CentOS Stream: e.\n\nShipped by the compose.\n\nThe SIG tracked"),
+            "{noted}"
+        );
+    }
+
+    #[test]
+    fn a_retirement_is_told_once_and_only_to_an_open_issue() {
+        let told = retired_comment("mesa", "c10s", "e", TRACKING, None);
+        assert!(matches!(
+            retired(Ok(Some((issue(None), vec![said("unrelated")])))),
+            Plan::Post { closed: None, .. }
+        ));
+        // Jira escapes what it gives back; the release announcement
+        // names the tracking issue too, but is no retirement.
+        let announced = comment(NVR, "c10s", "mesa", Some(TRACKING), None);
+        assert!(matches!(
+            retired(Ok(Some((issue(None), vec![said(&announced)])))),
+            Plan::Post { .. }
+        ));
+        assert!(matches!(
+            reason(retired(Ok(Some((
+                issue(None),
+                vec![said(&told.replace('~', "\\~"))]
+            ))))),
+            Skip::Mentioned { .. }
+        ));
+        let other_form = told.replace("/-/work_items/", "/-/issues/");
+        assert!(matches!(
+            reason(retired(Ok(Some((issue(None), vec![said(&other_form)]))))),
+            Skip::Mentioned { .. }
+        ));
+        let p = retired(Ok(Some((resolved("Closed", "Done"), vec![]))));
+        assert_eq!(p.reason().as_deref(), Some("already Closed (Done)"));
+        assert_eq!(
+            p.describe("x"),
+            "No comment on RHEL-306261: it is Closed (Done) already.\n"
+        );
+        assert!(matches!(
+            reason(retired(Ok(Some((issue(Some("Red Hat Employee")), vec![]))))),
+            Skip::Restricted(_)
+        ));
     }
 
     #[test]
