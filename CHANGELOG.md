@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### cpu-sig-tracker retire offers to tell the RHEL issues still open that the change landed
+### cpu-sig-tracker retire offers to comment on the RHEL issues still open when a change landed
 
 A RHEL issue could stay open long after what it asked for had shipped,
 as nothing updated it: on 2026-11-29, RHEL-86174 was still New, though
