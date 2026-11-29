@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.29.1
 
 ### Release notes credit contributors and issue reporters
 
