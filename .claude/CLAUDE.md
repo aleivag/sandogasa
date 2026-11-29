@@ -1,28 +1,24 @@
 # Project Guidelines
 
 ## Working for an outside contributor
+@../CONTRIBUTING.md
+
 Most of this file is the maintainer's procedure: landing, releases,
-publishing, the issue sweep, milestones and labels. If you are an
-agent helping someone send a pull request from their fork, follow
-`CONTRIBUTING.md` at the repository root, and these sections below:
-"Commit messages, CHANGELOG and documentation", "Code style", "CLI
-behavior", "Workspace layout", "Files and external tools",
+publishing, the issue sweep, milestones and labels. The rules a
+contributor follows are in `CONTRIBUTING.md` at the repository root,
+imported above, so Claude Code has its text without following a link;
+other agents read it there. This file points to it rather than repeat
+it. If you are an agent helping someone send a pull request from their
+fork, follow `CONTRIBUTING.md`: an issue linked, maintainer edits on,
+`make check` and `make cov-diff`, commit trailers, tests and
+documentation. Of this file, follow also "Committing" and these
+sections: "Commit messages, CHANGELOG and documentation", "Code style",
+"CLI behavior", "Workspace layout", "Files and external tools",
 "Performance" and "Testing and coverage". Leave landing, dependencies,
-releases and the tracker to the maintainers. In particular:
-- **Open an issue first**, or use the existing one, and link it from
-  the pull request: `Fixes #N` for a bug, `Resolves #N` for a feature.
-  A pull request with no linked issue fails the *Contribution checks*
-  unless a maintainer marks it `no-issue` (typo and broken-link
-  fixes).
-- **Leave "Allow edits by maintainers" on.** Maintainers often add
-  commits to the branch to land it; the same check fails while it is
-  off.
-- **Run `make check` and `make cov-diff`** before opening the pull
-  request, and fill in the template's checklist honestly.
-- **Commits:** `Assisted-by` naming the exact model on each one you
-  helped with, and the human's own `Signed-off-by`, never yours. The
-  rules under "Committing" below, on asking before each commit, apply
-  to you as well.
+releases and the tracker to the maintainers.
+- **The rules under "Committing" apply to you as well**: ask before
+  each commit, and never add a `Signed-off-by` of your own, as the
+  sign-off is the human's.
 
 ## Committing
 - **Ask before every commit, and commit only once the human says to.**
@@ -58,17 +54,17 @@ releases and the tracker to the maintainers. In particular:
     commits, PR #284, 2026-11-27).
 - **Commit with `git commit -s` and an `Assisted-by:` trailer, and never
   add a `Signed-off-by:` or `Co-Authored-By:` of your own.**
-  - `Assisted-by: <agent>:<model-id>` names the agent and the exact
-    model you are running as, such as
-    `Assisted-by: Claude Code:claude-opus-5`. The format is the one the
-    Linux kernel asked for from v7.0, until v7.3 reduced it to
-    `Assisted-by: LLM` and v7.4 dropped the tag; this project keeps
-    naming the model. The Fedora AI-assisted contributions policy
-    recommends an `Assisted-by:` trailer for disclosure, without fixing
-    its format.
+  - The trailer's format is in `CONTRIBUTING.md`, "AI-assisted
+    contributions": `Assisted-by: <agent>:<model-id>`, naming the exact
+    model you are running as.
   - The `Signed-off-by:` certifies the DCO, which is the human's to do.
   - This project uses `Assisted-by:` alone, which overrides any default
     commit trailer instructions.
+  - Background: the format is the one the Linux kernel asked for from
+    v7.0, until v7.3 reduced it to `Assisted-by: LLM` and v7.4 dropped
+    the tag; this project keeps naming the model. The Fedora
+    AI-assisted contributions policy recommends the trailer without
+    fixing its format.
 - **Signing needs a terminal the GPG agent can prompt on**
   (`commit.gpgsign` is on). From a non-interactive shell, a commit fails
   with "gpg failed to sign the data" unless the key is cached. Nothing
@@ -128,66 +124,21 @@ releases and the tracker to the maintainers. In particular:
   the full wait** for the runs the push starts.
 
 ## Commit messages, CHANGELOG and documentation
-- **A commit subject says what changed.** That is what a reader
-  scanning `git log`, release notes or `git blame` wants.
-  - Examples:
-    - "retire now offers to take the issue it closes"
-    - "replace its hand-rolled XML-RPC with the shared Koji client"
-    - "annotate the Copr script with why each package is in it"
-  - A subject that describes the problem instead, such as "--copr
-    generated a build script with no reason for any package", leaves
-    the reader to work out what was done about it.
-- **A commit body's first paragraph, and a CHANGELOG entry, open with
-  the symptom as an outsider would meet it**: what the tool did or
-  failed to do, ideally with a concrete observation, and only then the
-  mechanism. Both must read for someone who has never seen this code.
-  There is room there to describe the problem properly, which is why
-  the subject does not have to.
-- **Internal names and terms the code invents go further down**, in
-  the paragraphs that explain the cause, where detail is welcome and
-  depth is worth having. Internal names are functions, fields and
-  struct members.
-  - Tells that an entry is written for insiders:
-    - the subject names a function or a field;
-    - the first paragraph uses a phrase that only exists in the source
-      ("the version of interest", "the recorded build");
-    - the reader has to already know what a component does before the
-      sentence parses.
-  - Compare "check-wip missed builds that were already in Koji" against
-    "a recorded build must not settle whether to look for a newer one":
-    the second is accurate and means nothing to a stranger.
-- **Never edit a released version's CHANGELOG entries.** Add
-  significant changes to an `## Unreleased` section at the top of
-  CHANGELOG.md, and rename it to the version number at release time.
-- **A CHANGELOG entry for a breaking change ends its heading with
-  `(breaking)`**, or `(breaking JSON)`, `(breaking config)` and so on
-  when the surface is narrower, so consumers can grep them out of a
-  release at a glance.
-  - The body lists what broke, not just the new behavior: renamed or
-    removed items, changed function signatures, altered JSON shape,
-    dropped CLI flags or config keys.
-  - Add a one-line migration hint when the path forward isn't obvious.
-  - This applies whatever the size of the bump: a pre-1.0 minor bump
-    may still be the right vehicle, but consumers shouldn't have to
-    read the source diff to find out what they need to update.
-- **A README describes the tool as it is now.** Keep out of it:
-  rationale for recent changes, comparisons to how something used to
-  behave, and arguments for why a default or a number is what it is.
-  Those belong in `CHANGELOG.md` (what changed and why) and the tool's
-  `DEVELOPMENT.md` (design decisions and rules future work must
-  follow).
-  - Tells that a README has drifted into justifying rather than
-    describing: "used to", "previously", "which matters because", "is
-    the point", "not something to do".
+- **Commit messages and CHANGELOG entries follow `CONTRIBUTING.md`,
+  "Commits" and "What a contribution includes".** The subject says what
+  changed; the body's first paragraph, like a CHANGELOG entry, opens
+  with the symptom as an outsider meets it; internal names go further
+  down; entries go under `## Unreleased`, released ones are never
+  edited, and a breaking change is marked in its heading.
+- **Documentation goes where `CONTRIBUTING.md`, "What a contribution
+  includes", puts it**: the reasoning for a change in its CHANGELOG
+  entry, rules future work must follow in `DEVELOPMENT.md`, and the
+  resulting behavior in the README, which describes the tool as it is
+  now.
 - **Don't open a README with the one narrow use case that prompted the
   work.** Describe the general problem the tool addresses, then let
   the specific cases follow: a tool that handles five kinds of
   misfiled CVE shouldn't read as if it only handles bundled JavaScript.
-- **When a change lands, its reasoning goes in the CHANGELOG entry,
-  any rule future work must follow in `DEVELOPMENT.md`, and only the
-  resulting behavior in the README.** Documentation that survived a
-  behavior change unedited is worse than none: check whether an
-  existing section now describes something that is no longer true.
 - **Keep rules here, and how-tos where human contributors read them.**
   A procedure, design note or reason a contributor also needs goes in
   DEVELOPMENT.md, RELEASING.md or CONTRIBUTING.md, and the rule here
@@ -197,36 +148,19 @@ releases and the tracker to the maintainers. In particular:
   words, with steps in sub-bullets and history, the only place for a
   date, in a `Background:` sub-bullet. `make check-guidelines`, part
   of `make check` and the Markdown workflow, checks the format.
-- **Project text uses en-US spelling**: documentation, comments,
-  messages, test names, commit messages, CHANGELOG entries and issue
-  text (behavior, color, license, organization, summarize).
-  - `make spell`, part of `make check` and its own CI workflow, runs
-    typos-cli with the en-US locale, which reports en-GB spellings as
-    well as typos.
-  - Words that must keep another spelling, such as file names matched
-    literally, a public identifier that waits for a breaking release,
-    or a JSON field name, are listed in `_typos.toml` with the reason.
-  - Released CHANGELOG entries are left as they are; the script checks
-    the `Unreleased` section.
-- **Write tool and crate names in backticks, in prose as in code**:
-  `cbspkg`, `sandogasa-config`, `dbranch`'s. They stand out from the
-  words around them, as a command name does in bold in a man page.
-  Headings keep them plain, since backticks change a heading's
-  anchor, and so does a heading quoted as a section name.
-  `make check-names` (in `make check` and the Markdown workflow)
-  checks it; a line that must stay plain (a sample tag message)
-  carries `<!-- plain names -->`.
+- **Project text uses en-US spelling, and tool and crate names go in
+  backticks, as `CONTRIBUTING.md` says.** `make spell` and
+  `make check-names`, both in `make check` and CI, check them; a line
+  that must keep a name plain (a sample tag message) carries
+  `<!-- plain names -->`.
 
 ## Code style
-- **Run `cargo fmt` before every commit.**
-- **A commit introduces no `cargo clippy --workspace` warnings or
-  errors**, and fixes any clippy issues in the code it touches.
-  `make clippy` passes `-D warnings`, so a warning fails the gate
-  rather than scrolling past.
-  - Background: before that (2026-10-01), a complex-type warning rode
-    along in a commit and was only noticed days later.
-- **Every source file starts with
-  `// SPDX-License-Identifier: Apache-2.0 OR MIT`.**
+- **Formatting, lints and the SPDX header follow `CONTRIBUTING.md`,
+  "What a contribution includes"**: `cargo fmt` before every commit, no
+  new `cargo clippy --workspace` warnings (`make clippy` passes
+  `-D warnings`), and the SPDX line at the top of every source file.
+  - Background: before `-D warnings` (2026-10-01), a complex-type
+    warning rode along in a commit and was only noticed days later.
 - **CLI help text (`-h` and `--help`) stays within 80 characters per
   line.**
 - **A crate's `description` is 80 characters or fewer, with a few to
@@ -287,11 +221,11 @@ releases and the tracker to the maintainers. In particular:
   need, and why the 80-column limit depends on clap's `wrap_help`
   feature.
 - **Every tool ships a committed man page generated from its clap
-  definition, and nobody edits a page by hand.** After changing any
-  flag, subcommand, doc comment or `about` string, run `make man` and
-  commit the result; a `man_page_matches_cli` test fails otherwise.
-  The same DEVELOPMENT.md section has where the page's prose goes and
-  how a new tool is wired.
+  definition, and nobody edits a page by hand.** `CONTRIBUTING.md`,
+  "What a contribution includes", says when to run `make man`: after
+  changing any flag, subcommand, doc comment or `about` string. The
+  same DEVELOPMENT.md section has where the page's prose goes and how
+  a new tool is wired.
 - **Don't throw away the result of expensive computation.** When a
   tool detects a fixable problem mid-run (stale metadata, missing
   credentials or session, a transient failure), it offers to fix it on
@@ -543,14 +477,13 @@ General fedrq pitfalls (side tags, `@koji-src:`, `-F source`, `(none)`, `--force
 
 ## Testing and coverage
 - **Write tests with every feature added or changed.**
-- **Tests must not reach the external network**: `cargo test` has to
-  pass in a distro packaging sandbox (Koji, Debian buildds), where
-  external network is blocked but loopback is up. Use a `wiremock`
-  server on `127.0.0.1` for HTTP clients, and don't depend on domain
-  tools such as `gbp`, `koji` or `fedrq`. DEVELOPMENT.md, "Tests run
-  offline, the way a packaging build runs them", has how to fake each
-  kind of dependency, and `scripts/packaging-test.sh` reruns the tests
-  that way.
+- **Tests must not reach the external network**, as `CONTRIBUTING.md`,
+  "What a contribution includes", says: `cargo test` runs in packaging
+  sandboxes with only loopback up. Don't depend on domain tools such as
+  `gbp`, `koji` or `fedrq` either. DEVELOPMENT.md, "Tests run offline,
+  the way a packaging build runs them", has how to fake each kind of
+  dependency, and `scripts/packaging-test.sh` reruns the tests that
+  way.
 - **Tests must not assume the host's architecture.** Fedora runs
   `%check` on s390x, ppc64le and i686 too, which CI never sees. Derive
   a foreign architecture from the host's, and compare architectures
@@ -561,10 +494,11 @@ General fedrq pitfalls (side tags, `@koji-src:`, `-F source`, `(none)`, `--force
   commits don't need full coverage checks.
 - **Run `cargo cov` at stability points: before tagging, and when
   catching a feature up for its README or CHANGELOG entry.** Line
-  coverage must stay at or above 85%, a gate ratcheted up as coverage
-  grows with a little headroom left (DEVELOPMENT.md, "The coverage
-  gate, and how it got to 85%"). Binary `src/main.rs` files are
-  excluded from the measurement (`.cargo/config.toml`).
+  coverage must stay at or above the gate `CONTRIBUTING.md` states,
+  ratcheted up as coverage grows with a little headroom left
+  (DEVELOPMENT.md, "The coverage gate, and how it got to 85%").
+  Binary `src/main.rs` files are excluded from the measurement
+  (`.cargo/config.toml`).
 - **Check coverage of the files a change touches when it closes an
   issue**, in the same sitting as the per-issue `/code-review`. A file
   the change leaves below the gate gets the missing tests in that
@@ -572,7 +506,7 @@ General fedrq pitfalls (side tags, `@koji-src:`, `-F source`, `(none)`, `--force
   external tool with no seam to fake it).
   - `make cov-diff` lists the line coverage of each changed file
     against `origin/main` (`BASE=<ref>` for another), marking any under
-    the 85% gate; `make cov-crate CRATE=<name>` gives a whole crate.
+    the gate; `make cov-crate CRATE=<name>` gives a whole crate.
   - Background: reviews check correctness, not coverage. v0.28.0's
     release gate came up about 950 lines short, all in code that had
     gone through an issue's commit.
@@ -583,16 +517,13 @@ General fedrq pitfalls (side tags, `@koji-src:`, `-F source`, `(none)`, `--force
   crate it touches. CONTRIBUTING.md, "Issues and labels", says what
   each label means; the kind sets the closing commit's word.
   - A new tool or crate gets its label when it lands.
-  - CONTRIBUTING.md's "Issues and labels" summarizes this rule and the
-    milestone rule for contributors: change both together.
   - The issue sweep also looks for unlabeled issues:
     `gh issue list --state all --json number,labels -q '[.[]|select(.labels|length==0)|.number]'`.
   - Background: on 2026-11-10, 35 issues from #1 to #123 had none.
 - **Give a new issue a milestone when it is filed, if it is planned for
-  a release**: `Next patch`, `Next minor` or `1.0`, and at most one.
-  Leave it off otherwise, and give the issue one of `blocked`,
-  `exploratory` or `priority::low`, saying why. CONTRIBUTING.md has
-  what each means, and RELEASING.md what happens to milestones at
+  a release**, or else one of the labels saying why not.
+  CONTRIBUTING.md, "Issues and labels", has the milestones and labels
+  and what each means, and RELEASING.md what happens to milestones at
   release time.
 - **When a commit implements or obsoletes a tracked issue that its own
   `Fixes #N` or `Resolves #N` does not close, close the issue in the

@@ -80,16 +80,23 @@ up. Stand up a [`wiremock`](https://docs.rs/wiremock) server on
 and test those against recorded data. If a test genuinely needs a live
 remote endpoint, mark it `#[ignore]` so the default run stays offline.
 
-**Formatting and lints.** Run `cargo fmt --all`, and don't introduce
-`cargo clippy --workspace --all-targets` warnings — fix any in code you
-touch. Every source file starts with
-`// SPDX-License-Identifier: Apache-2.0 OR MIT`.
+**Formatting and lints.** Run `cargo fmt --all` before every commit,
+and don't introduce `cargo clippy --workspace --all-targets` warnings —
+fix any in code you touch. `make clippy` passes `-D warnings`, so a
+warning fails it rather than scrolling past. Every source file starts
+with `// SPDX-License-Identifier: Apache-2.0 OR MIT`.
 
-**Documentation, in the right place.** A crate's `README.md` describes
-what it does *now*. The reasoning for a change goes in `CHANGELOG.md`
-under `## Unreleased`; a rule that future work must follow goes in that
-tool's `DEVELOPMENT.md`. If a change makes an existing doc section
-untrue, fix that section in the same commit.
+**Documentation, in the right place.** When a change lands, its
+reasoning goes in the `CHANGELOG.md` entry, a rule that future work must
+follow in that tool's `DEVELOPMENT.md`, and only the resulting behavior
+in the README. A crate's `README.md` describes what it does *now*: keep
+out rationale for recent changes, comparisons with how something used
+to behave, and arguments for why a default or a number is what it is.
+Phrases such as "used to", "previously", "which matters because", "is
+the point" and "not something to do" are signs a README has drifted into justifying. If a
+change makes an existing doc section untrue, fix that section in the
+same commit: documentation that survived a behavior change unedited is
+worse than none.
 
 **Regenerated man pages** when you change a command-line interface.
 Each tool's `man/<tool>.1` is generated from its clap definition, never
@@ -98,10 +105,31 @@ if a page stops documenting a flag, so this is not optional.
 Prose for the man page's DESCRIPTION belongs in a doc comment on the
 tool's `Cli` struct, where it also becomes the long `--help` output.
 
-**A CHANGELOG entry** for anything user-visible. When a change breaks
-something, the entry's heading ends with `(breaking)` — or a narrower
-form like `(breaking CLI)` / `(breaking JSON)` — and the body enumerates
-what broke, with a migration hint.
+**A CHANGELOG entry** for anything user-visible, under the
+`## Unreleased` section at the top of `CHANGELOG.md`, which is renamed
+to the version number at release time. Released versions' entries are
+never edited. It opens the way a commit body does (see "Commits"
+below). When a change breaks something, the entry's heading ends with
+`(breaking)` — or a narrower form like `(breaking CLI)` /
+`(breaking JSON)` / `(breaking config)` — so consumers can find them in
+a release at a glance, whatever the size of the version bump. The body
+lists what broke, not just the new behavior: renamed or removed items,
+changed function signatures, altered JSON shape, dropped flags or
+config keys; and a one-line migration hint when the way forward isn't
+obvious.
+
+**Project text in en-US spelling, with tool and crate names in
+backticks.** Documentation, comments, messages, test names, commit
+messages, CHANGELOG entries and issues use en-US spelling (behavior,
+color, license, organization, summarize). `make spell`
+([typos](https://github.com/crate-ci/typos)) reports en-GB spellings as
+well as typos; a word that must keep another spelling (a file name
+matched literally, a JSON field name) goes in `_typos.toml` with the
+reason. Released CHANGELOG entries are left as they are; the check
+reads the `Unreleased` section. Write tool and crate names in
+backticks, in prose as in code (`cbspkg`, `sandogasa-config`), except
+in headings, where backticks change the anchor, and in a heading quoted
+as a section name; `make check-names` checks it.
 
 **Leave `rust-version` alone.** The workspace's minimum supported Rust
 is the oldest the code is declared to build with, chosen against
@@ -128,7 +156,8 @@ are `make fmt`, `make clippy`, `make test` and `make packaging-test`.
 
 The packaging test re-runs the suite the way a packaging build does: no
 external network, and the distro tools (`koji`, `fedrq`, `gbp`, `dput`,
-…) replaced by failing stubs. Line coverage must stay at or above 85%.
+…) replaced by failing stubs. **Line coverage must stay at or above
+85%**, the gate `make cov` and the release check enforce.
 `make cov-diff` lists the coverage of each file your change touches
 since it left this repository's `main` and marks any under 85%: add the
 missing tests, or say in the pull request why a file can't reach it. In
@@ -137,8 +166,6 @@ a fork's clone, add this repository as a remote and fetch it
 so the script compares against its `main` rather than your fork's. `make cov` measures
 the whole workspace, as the release does.
 
-Project text uses en-US spelling, checked by `make spell`
-([typos](https://github.com/crate-ci/typos)).
 Markdown is linted by `make check-markdown`
 ([markdownlint-cli2](https://github.com/DavidAnson/markdownlint-cli2)),
 with the rules in `.markdownlint-cli2.jsonc`.
@@ -146,7 +173,8 @@ with the rules in `.markdownlint-cli2.jsonc`.
 ## Pull requests
 
 - **Link the issue** in the description (`Fixes #123`, `Resolves #123`),
-  as above. The template asks for it.
+  as above. The template asks for it, and has a checklist to fill in
+  honestly.
 - **Leave "Allow edits by maintainers" checked.** Review here often ends
   with a maintainer adding a commit or two to your branch, rather than a
   round of requests, so the pull request can land with its follow-ups
@@ -168,11 +196,30 @@ reads the pull request as it was.
 - Sign off every commit: `git commit -s`. This certifies the [Developer
   Certificate of Origin](https://developercertificate.org/).
 - One logical change per commit.
-- Subject line names the crate or tool it touches, then what it does:
-  `fedora-cve-triage: skip advisories that name no version`.
-- The body explains *why*, and any consequence a reader would otherwise
-  have to discover — a changed error message, a behavior that is now
-  refused, a caveat you could not resolve.
+- **The subject names the crate or tool it touches, then what
+  changed**: `fedora-cve-triage: skip advisories that name no version`,
+  `retire now offers to take the issue it closes`. That is what a reader
+  scanning `git log`, release notes or `git blame` wants. A subject that
+  describes the problem instead ("--copr generated a build script with
+  no reason for any package") leaves the reader to work out what was
+  done about it.
+- **The body's first paragraph opens with the symptom as an outsider
+  would meet it**: what the tool did or failed to do, ideally with a
+  concrete case, and only then the mechanism. It must read for someone
+  who has never seen this code, and it has room to describe the problem
+  properly, which is why the subject doesn't have to. A CHANGELOG entry
+  opens the same way.
+- **Internal names go further down**, in the paragraphs that explain
+  the cause: functions, fields, struct members, and terms only the
+  source uses. An entry is written for insiders when its subject names a
+  function, its first paragraph uses a phrase that exists only in the
+  code ("the version of interest", "the recorded build"), or the reader has to know what a component does before the
+  sentence parses. Compare "check-wip missed builds that were already in
+  Koji" with "a recorded build must not settle whether to look for a
+  newer one": the second is accurate and means nothing to a stranger.
+- **The body also says any consequence a reader would otherwise have to
+  discover**: a changed error message, a behavior that is now refused, a
+  caveat you could not resolve.
 
 ## AI-assisted contributions
 
