@@ -180,9 +180,14 @@ impl SecretRef {
 }
 
 /// [`SecretTool`] with the program to run named, so the tests can run a
-/// stand-in for `secret-tool` rather than reach the user's keyring.
+/// stand-in for `secret-tool` rather than reach the user's keyring:
+/// `sh` with the stand-in's script as `args`, as DEVELOPMENT.md asks, since
+/// a script just written and run directly fails with "Text file busy"
+/// when another test thread starts a process meanwhile.
 struct SecretToolAt<'a> {
     program: &'a std::ffi::OsStr,
+    /// Arguments before the verb: the script, when `program` is `sh`.
+    args: &'a [&'a std::ffi::OsStr],
 }
 
 impl SecretTool {
@@ -190,6 +195,7 @@ impl SecretTool {
     fn at() -> SecretToolAt<'static> {
         SecretToolAt {
             program: std::ffi::OsStr::new("secret-tool"),
+            args: &[],
         }
     }
 }
@@ -211,7 +217,7 @@ impl SecretStore for SecretTool {
 impl SecretToolAt<'_> {
     fn run(&self, verb: &str, secret: &SecretRef, label: bool) -> Command {
         let mut cmd = Command::new(self.program);
-        cmd.arg(verb);
+        cmd.args(self.args).arg(verb);
         if label {
             cmd.arg(format!("--label={}", secret.label));
         }
@@ -1193,9 +1199,11 @@ mod tests {
     #[test]
     fn secret_tool_stores_looks_up_and_clears_an_entry() {
         let dir = tempfile::tempdir().unwrap();
-        let program = fake_secret_tool(dir.path(), false);
+        let script = fake_secret_tool(dir.path(), false);
+        let args = [script.as_os_str()];
         let tool = SecretToolAt {
-            program: program.as_os_str(),
+            program: std::ffi::OsStr::new("sh"),
+            args: &args,
         };
         let gitlab = SecretRef::for_url("https://gitlab.com", "sandogasa: GitLab token");
         let other = SecretRef::for_url("https://gitlab.example.org", "sandogasa: GitLab token");
@@ -1221,9 +1229,11 @@ mod tests {
     #[test]
     fn without_a_secret_service_the_keyring_is_unavailable() {
         let dir = tempfile::tempdir().unwrap();
-        let program = fake_secret_tool(dir.path(), true);
+        let script = fake_secret_tool(dir.path(), true);
+        let args = [script.as_os_str()];
         let tool = SecretToolAt {
-            program: program.as_os_str(),
+            program: std::ffi::OsStr::new("sh"),
+            args: &args,
         };
         let gitlab = SecretRef::for_url("https://gitlab.com", "sandogasa: GitLab token");
         assert!(matches!(
@@ -1246,6 +1256,7 @@ mod tests {
         // No secret-tool at all is unavailable too.
         let missing = SecretToolAt {
             program: std::ffi::OsStr::new("/nonexistent/secret-tool"),
+            args: &[],
         };
         assert!(matches!(
             missing.lookup(&gitlab),
@@ -1261,6 +1272,7 @@ mod tests {
         let local = SecretRef::for_url("http://localhost:3000", "sandogasa: Forgejo token");
         let tool = SecretToolAt {
             program: std::ffi::OsStr::new("/nonexistent/secret-tool"),
+            args: &[],
         };
         assert_eq!(tool.lookup(&local), Ok(None));
         assert!(matches!(
