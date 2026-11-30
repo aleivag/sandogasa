@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Releases attach `dist-manifest.json` again
+
+v0.29.1 was published without `dist-manifest.json`, the release
+description that cargo-dist's installers and updater read, although
+every job of its release run succeeded; the file was attached by hand
+afterwards. The `host` job uploaded the file as a workflow artifact
+and then listed the run's artifacts to attach them to the release,
+and the listing, made milliseconds after the upload finished, did not
+include it yet (#317, reported upstream as cargo-dist #2595).
+
+The release is now published from the later `announce` job
+(`github-release = "announce"`), by which time the upload is listed.
+The default can come back once cargo-dist attaches the file directly
+(cargo-dist #2596).
+
 ## v0.29.1
 
 ### Release notes credit contributors and issue reporters

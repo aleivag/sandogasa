@@ -94,6 +94,13 @@ targets = ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"]
 installers = []
 create-release = false
 
+# Publish the release from the `announce` job, not `host`. In `host`,
+# the job uploads dist-manifest.json as an artifact and lists the
+# artifacts again right away, and the listing can miss the upload, so
+# v0.29.1 was published without it (#317, cargo-dist #2595). Go back
+# to the default once cargo-dist copies the file directly (#2596).
+github-release = "announce"
+
 # Build dbranch alone rather than the default `cargo build
 # --workspace`. A workspace build unifies features across all sixteen
 # tools, which would switch sandogasa-cli's `tls` feature on and link
