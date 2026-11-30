@@ -147,6 +147,14 @@ find-api-use: ## Search the locked dependencies for PATTERN (an advisory's API)
 check-published: ## Verify every crate reached crates.io (run after publishing)
 	./scripts/check-published.sh
 
+.PHONY: check-release-assets
+check-release-assets: ## Wait until the GitHub release has every asset (TAG=, default latest v*; needs gh)
+	python3 -B scripts/release-assets/check_release_assets.py $(TAG)
+
+.PHONY: check-release-assets-test
+check-release-assets-test: ## Test check-release-assets's script
+	python3 -B -m unittest discover -s scripts/release-assets
+
 .PHONY: backup-store
 backup-store: ## Copy a koji-lag store safely (STORE=... DEST=...)
 	./scripts/backup-store.sh $(STORE) $(DEST)
@@ -181,6 +189,7 @@ check: ## Everything a pull request should pass
 	$(MAKE) check-guidelines-test
 	$(MAKE) check-names-test
 	$(MAKE) contributors-test
+	$(MAKE) check-release-assets-test
 	$(MAKE) packaging-test
 
 .PHONY: release-checks

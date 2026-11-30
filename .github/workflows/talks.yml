@@ -8,6 +8,9 @@
 # as a draft right after the tag push (see CLAUDE.md), so the upload
 # waits for it, the way release.yml's own upload does.
 name: Talks
+# Named after the tag, so `make check-release-assets` finds a run
+# started by hand for it, which GitHub files under the default branch.
+run-name: ${{ github.workflow }} ${{ inputs.tag || github.ref_name }}
 
 on:
   push:

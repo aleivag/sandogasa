@@ -9,6 +9,9 @@
 # renders every recording and keeps the GIFs as a workflow artifact,
 # to check how they look before a release relies on them.
 name: Casts
+# Named after the tag, so `make check-release-assets` finds a run
+# started by hand for it, which GitHub files under the default branch.
+run-name: ${{ github.workflow }} ${{ inputs.tag || github.ref_name }}
 
 on:
   push:
