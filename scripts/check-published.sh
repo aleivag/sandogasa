@@ -84,8 +84,8 @@ if [ ${#missing[@]} -ne 0 ]; then
     printf '  %s\n' "${missing[@]}"
     echo
     echo "re-run the publish — --publish-as-is skips what already landed:"
-    echo "  cargo ws publish --publish-as-is --publish-interval 20 \\"
-    echo "    --no-git-commit --allow-dirty"
+    echo "  cargo ws publish --publish-as-is --publish-interval 30 \\"
+    echo "    --no-remove-dev-deps --no-git-commit --allow-dirty"
     exit 1
 fi
 
