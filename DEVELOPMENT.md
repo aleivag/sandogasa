@@ -226,7 +226,7 @@ New code avoids adding to the backlog: a new public enum is
 comment), a struct callers fill in has a constructor or `Default`, and
 a function that might grow options takes an options struct.
 
-## The MSRV is 1.95, and EPEL waits for RHEL's rust to catch up
+## The MSRV is 1.95, and EPEL waited for RHEL's rust to catch up
 
 The minimum supported Rust is set by where the code has to build, not
 by the developer's toolchain:
@@ -288,7 +288,12 @@ Decisions, 2026-09-21:
   reach EPEL before then, the one guard in
   `tools/fedora-cve-triage/src/bundled_library.rs` is the only thing to
   rewrite — a nested `match` does the same job — and the MSRV drops
-  back to what the rest of the tree needs (TODO.md tracks this).
+  back to what the rest of the tree needs.
+- **The wait ended with RHEL 9.9 and RHEL 10.3**, which both ship rust
+  1.97.1 (`fedrq pkgs -b ubi9 -F nev rust` and `-b ubi10`, 2026-11-30),
+  so EPEL 9 builds target `epel9` again instead of epel9-next, and
+  TODO.md no longer tracks it. Read the released minors the same way
+  before raising `rust-version` again.
 
 ### Debian is a ceiling too
 

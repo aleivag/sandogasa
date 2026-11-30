@@ -137,7 +137,7 @@ Fedora, RHEL (for EPEL) and Debian, so raising it for a newer language
 feature or std API can leave a distribution unable to build the
 packages. Raising it is the maintainers' decision:
 ask in the issue first. DEVELOPMENT.md, "The MSRV is 1.95, and EPEL
-waits for RHEL's rust to catch up", explains how it is set, and
+waited for RHEL's rust to catch up", explains how it is set, and
 `make msrv-check` builds with it.
 
 Before opening a pull request, please also run:

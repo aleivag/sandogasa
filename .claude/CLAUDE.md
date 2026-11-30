@@ -443,7 +443,7 @@ General fedrq pitfalls (side tags, `@koji-src:`, `-F source`, `(none)`, `--force
   language feature or std API, look up the release that stabilized
   it. Raising `rust-version` above any of them is a deliberate
   decision, recorded in CHANGELOG.md and TODO.md. DEVELOPMENT.md, "The
-  MSRV is 1.95, and EPEL waits for RHEL's rust to catch up", has how
+  MSRV is 1.95, and EPEL waited for RHEL's rust to catch up", has how
   to read each.
 
 ## Performance
