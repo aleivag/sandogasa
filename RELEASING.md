@@ -1,7 +1,7 @@
 # Releasing sandogasa
 
 The maintainer's procedure for cutting a release, moved here from the
-agent instructions (`.claude/CLAUDE.md`, also `AGENTS.md`) so they stay
+agent instructions (`AGENTS.md`, also read as `CLAUDE.md`) so they stay
 short for everyday work. Read it in full before starting a release: the
 sections are in the order they apply.
 

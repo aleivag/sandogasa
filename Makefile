@@ -113,7 +113,7 @@ check-markdown: ## Lint Markdown (needs markdownlint-cli2; see .markdownlint-cli
 
 .PHONY: check-guidelines
 check-guidelines: ## Check that the agent guidelines (CLAUDE.md) stay easy to vet
-	python3 -B scripts/guidelines/check_guidelines.py .claude/CLAUDE.md
+	python3 -B scripts/guidelines/check_guidelines.py AGENTS.md
 
 .PHONY: check-guidelines-test
 check-guidelines-test: ## Test check-guidelines's script

@@ -254,7 +254,7 @@ Do **not** use `Co-Authored-By` for AI assistance. This project uses
 `Assisted-by` exclusively — a model is a tool, not a co-author.
 
 If you work with a coding agent, point it at [`AGENTS.md`](AGENTS.md)
-(the same file as `.claude/CLAUDE.md`), which carries this project's
+(also read as `CLAUDE.md`), which carries this project's
 conventions in the form agents tend to read: commit and changelog
 rules, code style, the offline-test requirement, and the layout of the
 workspace. Its first section says what applies to an agent working for

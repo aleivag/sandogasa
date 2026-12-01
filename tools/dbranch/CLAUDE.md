@@ -1,6 +1,6 @@
 # dbranch — tool-specific guidelines
 
-These apply in addition to the workspace `.claude/CLAUDE.md`.
+These apply in addition to the workspace `AGENTS.md`.
 
 ## dbranch is a learning tool, not just an automator
 

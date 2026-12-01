@@ -1,7 +1,7 @@
 # Project Guidelines
 
 ## Working for an outside contributor
-@../CONTRIBUTING.md
+@CONTRIBUTING.md
 
 Most of this file is the maintainer's procedure: landing, releases,
 publishing, the issue sweep, milestones and labels. The rules a
