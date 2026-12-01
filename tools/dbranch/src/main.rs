@@ -545,6 +545,22 @@ names its project here. Requires --debusine."
         )]
         debusine_project: Option<String>,
 
+        /// Upload stage: wait in the archive's DELAYED queue, or none.
+        #[arg(
+            long,
+            value_name = "DAYS",
+            value_parser = dbranch::nmu::parse_delay,
+            help_heading = "Upload",
+            long_help = "\
+Upload stage: send the upload to the Debian archive's DELAYED queue
+for DAYS (0 to 15) with dput --delayed DAYS, or upload with no delay with
+none. A delay of 0 still goes through the queue. A non-maintainer
+upload (one signed by someone outside Maintainer and Uploaders) needs
+this flag unless the run can ask at a terminal, so an NMU never goes
+out with no delay by accident."
+        )]
+        delayed: Option<dbranch::nmu::Delay>,
+
         /// Upload stage: dput target (default: dput's own; e.g. mentors).
         #[arg(long, value_name = "TARGET", help_heading = "Upload")]
         upload_target: Option<String>,
@@ -825,6 +841,7 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
             upload_target,
             debusine,
             debusine_project,
+            delayed,
             with_binaries,
             dry_run,
             explain,
@@ -857,6 +874,7 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
                 urgency,
                 assume_yes: yes,
                 with_binaries,
+                delayed,
             };
             rebuild::update(&ui, &repo, &opts)
         }

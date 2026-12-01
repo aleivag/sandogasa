@@ -327,7 +327,7 @@ Run, but narrate each step + command first (follow along)
 \fB\-q\fR, \fB\-\-quiet\fR
 Suppress tool output, showing it only when a step fails
 .SS dbranch update
-\fBdbranch update\fR [\fB\-C\fR|\fB\-\-repo\fR] [\fB\-\-stage\fR] [\fB\-\-build\-suite\fR] [\fB\-\-no\-refresh\-chroot\fR] [\fB\-\-nowait\fR] [\fB\-\-refresh\-chroot\fR] [\fB\-\-upstream\-remote\fR] [\fB\-\-upstream\-version\fR] [\fB\-\-urgency\fR] [\fB\-\-debusine\fR] [\fB\-\-debusine\-project\fR] [\fB\-\-upload\-target\fR] [\fB\-\-with\-binaries\fR] [\fB\-\-dry\-run\fR] [\fB\-y\fR|\fB\-\-yes\fR] [\fB\-\-explain\fR] [\fB\-q\fR|\fB\-\-quiet\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIBRANCH\fR]
+\fBdbranch update\fR [\fB\-C\fR|\fB\-\-repo\fR] [\fB\-\-stage\fR] [\fB\-\-build\-suite\fR] [\fB\-\-no\-refresh\-chroot\fR] [\fB\-\-nowait\fR] [\fB\-\-refresh\-chroot\fR] [\fB\-\-upstream\-remote\fR] [\fB\-\-upstream\-version\fR] [\fB\-\-urgency\fR] [\fB\-\-debusine\fR] [\fB\-\-debusine\-project\fR] [\fB\-\-delayed\fR] [\fB\-\-upload\-target\fR] [\fB\-\-with\-binaries\fR] [\fB\-\-dry\-run\fR] [\fB\-y\fR|\fB\-\-yes\fR] [\fB\-\-explain\fR] [\fB\-q\fR|\fB\-\-quiet\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIBRANCH\fR]
 .PP
 Update the Debian branch to a new upstream release
 .TP
@@ -402,6 +402,14 @@ in the r\-NAME\-PROJECT workspace and publish\-to\-sid\-PROJECT
 workflow. Defaults to the source package name, which fits a repo
 shipping one package; a shared workspace hosting several packages
 names its project here. Requires \-\-debusine.
+.TP
+\fB\-\-delayed\fR \fI<DAYS>\fR
+Upload stage: send the upload to the Debian archive\*(Aqs DELAYED queue
+for DAYS (0 to 15) with dput \-\-delayed DAYS, or upload with no delay with
+none. A delay of 0 still goes through the queue. A non\-maintainer
+upload (one signed by someone outside Maintainer and Uploaders) needs
+this flag unless the run can ask at a terminal, so an NMU never goes
+out with no delay by accident.
 .TP
 \fB\-\-upload\-target\fR \fI<TARGET>\fR
 Upload stage: dput target (default: dput\*(Aqs own; e.g. mentors)

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### dbranch handles non-maintainer uploads and the DELAYED queue
+
+`dbranch update` treated a non-maintainer upload like the maintainer's
+own: it uploaded straight to the archive, with no way to use the
+DELAYED queue NMUs usually wait in, and left the bug's follow-up to
+memory. It now recognizes an NMU from the changelog's signer, who is
+in neither `Maintainer` nor `Uploaders` (a "Team upload." is not one),
+and warns when the version or
+the entry's first line isn't an NMU's. `--delayed <days>` uploads to
+`DELAYED/<days>` (`dput --delayed`), and `--delayed none` with no delay; an
+NMU without either asks at a terminal and is refused elsewhere, so it
+never reaches the archive with no delay by accident. After the upload,
+it prints the `bts tag <bug> + pending` command and a note for each
+bug the entry closes, without sending them (Resolves #324).
+
 ### dbranch uploads the binaries when a package goes through NEW
 
 `dbranch update` always uploaded a source-only `.changes`, which the

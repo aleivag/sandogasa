@@ -176,7 +176,8 @@ dbranch update [<branch>] [--stage <list>] [-C <dir>]
     [--build-suite <suite>] [--upstream-remote <name>]
     [--upstream-version <v>] [--nowait] [--yes]
     [--upload-target <host> | --debusine <name>]
-    [--debusine-project <project>] [--with-binaries]
+    [--debusine-project <project>] [--delayed <days>|none]
+    [--with-binaries]
     [--refresh-chroot | --no-refresh-chroot] [--urgency <level>]
     [--dry-run] [--explain] [--quiet]
 dbranch watch-ci [<branch>] [-C <dir>] [--dry-run] [--explain]
@@ -703,6 +704,21 @@ Like `rpmbuild`'s build stages, `--stage` selects what to run
   The binaries come from the build, so run `build` first, in the same
   run or an earlier one from the same commit; a missing or older
   `.changes` stops the upload with a message naming the stage.
+
+  `update` recognizes a **non-maintainer upload**: one whose top
+  changelog entry is signed by someone in neither `Maintainer` nor
+  `Uploaders` of `debian/control`, unless the entry starts "Team
+  upload.". It says so, and warns when the
+  version isn't an NMU version (`1.2-3.1`, or `1.2+nmu1` for a native
+  package) or the entry doesn't start with "Non-maintainer upload.".
+  `--delayed <days>` sends the upload to the archive's DELAYED queue
+  (`dput --delayed <days>`, 0 to 15), and `--delayed none` uploads with no
+  delay. An NMU without either asks at a terminal and is refused
+  otherwise. After the upload, `update` prints what is left on the bug
+  tracker, for each bug the entry closes: the `bts tag <bug> + pending`
+  command and a short note that the upload waits in DELAYED. It sends
+  neither. `--delayed` works for a maintainer's upload too, and only
+  with an upload to the archive.
 
   `--with-binaries` includes the binaries when the check finds nothing
   new, or can't run: without `rmadison`, when it fails or prints

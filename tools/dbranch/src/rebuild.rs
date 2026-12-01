@@ -253,6 +253,10 @@ pub struct UpdateOptions {
     /// Upload the binaries the build stage makes along with the source,
     /// even when nothing in the upload is new to the archive.
     pub with_binaries: bool,
+    /// Upload to the DELAYED queue (`dput --delayed <days>`), or say outright
+    /// that an NMU goes with no delay; `None` when not given, which an
+    /// NMU asks about.
+    pub delayed: Option<crate::nmu::Delay>,
 }
 
 /// Run the rebuild workflow over the selected branches.
@@ -699,6 +703,29 @@ pub fn update(
         }
     }
 
+    // The Debian branch targets unstable, whose Debusine suite is `sid`
+    // (the wiki's `publish-to-sid-<pkg>` example).
+    let upload = match &opts.debusine {
+        Some(name) => UploadDest::Debusine {
+            name: name.clone(),
+            suite: "sid".to_string(),
+            project: opts.debusine_project.clone(),
+        },
+        None => UploadDest::Dput(opts.upload_target.clone()),
+    };
+    // Checked before any stage runs: the DELAYED queue is the archive's.
+    match (opts.delayed, opts.stages.upload) {
+        (Some(crate::nmu::Delay::Days(_)), true) if !uploads_to_archive(&upload) => {
+            return Err("--delayed uploads to the Debian archive's DELAYED queue, \
+                        which this destination does not have"
+                .into());
+        }
+        (Some(_), false) => {
+            eprintln!("warning: --delayed applies to the upload stage, which this run skips")
+        }
+        _ => {}
+    }
+
     let branch = match &opts.branch {
         Some(b) => b.clone(),
         None => git::current_branch(repo)?,
@@ -729,6 +756,9 @@ pub fn update(
     } else if opts.stages.any_tail() {
         ensure_on_branch(ui, repo, &branch)?;
     }
+    // Once the entry being uploaded is written (by the import, or
+    // already there), and before the stages that build on it.
+    let (nmu, delay) = nmu_delay(ui, repo, &upload, opts)?;
 
     // Before the copyright check, so a hand-edited debian/ is
     // normalized before anything reads it.
@@ -745,21 +775,15 @@ pub fn update(
         ensure_salsa_ci(ui, repo, &branch, true)?;
     }
 
-    // The Debian branch targets unstable, whose Debusine suite is `sid`
-    // (the wiki's `publish-to-sid-<pkg>` example).
-    let upload = match &opts.debusine {
-        Some(name) => UploadDest::Debusine {
-            name: name.clone(),
-            suite: "sid".to_string(),
-            project: opts.debusine_project.clone(),
-        },
-        None => UploadDest::Dput(opts.upload_target.clone()),
-    };
     // Decided before the build, which has to pass -sa when the source
     // package is new.
     let binaries = match opts.stages.upload {
         true => binary_upload(ui, repo, &upload, opts.with_binaries)?,
         false => false,
+    };
+    let days = match delay {
+        crate::nmu::Delay::Days(days) => Some(days),
+        crate::nmu::Delay::None => None,
     };
     if binaries && !matches!(opts.build_suite.as_str(), "unstable" | "sid") {
         eprintln!(
@@ -780,6 +804,7 @@ pub fn update(
         opts.stages,
         opts.nowait,
         &upload,
+        days,
         binaries,
         // The Debian branch uploads to unstable, which already holds
         // the package's history — unless it is being sent somewhere
@@ -791,6 +816,14 @@ pub fn update(
         // prompts, which otherwise warn or fail on a non-tty as usual.
         opts.assume_yes,
     )?;
+    // Only once the archive has the upload: mentors, Debusine or a dry
+    // run leaves nothing for the bug to be pending on.
+    if let Some(nmu) = &nmu
+        && !ui.dry_run
+        && uploads_to_archive(&upload)
+    {
+        nmu_followup(repo, nmu, delay)?;
+    }
     // After the push, when the divergence is published and there is a
     // natural moment to think about sending some of it on.
     if opts.stages.push {
@@ -1105,6 +1138,8 @@ fn rebuild_one(
         stages,
         nowait,
         &upload,
+        // DELAYED uploads are for update's NMUs (#324).
+        None,
         // Binary-including uploads of backports come with #321's next
         // step; a rebuild's uploads stay source-only until then.
         false,
@@ -1574,6 +1609,7 @@ fn build_pipeline(
     stages: Stages,
     nowait: bool,
     upload: &UploadDest,
+    delay_days: Option<u8>,
     binaries: bool,
     include_orig: bool,
     chroot_refresh: ChrootRefresh,
@@ -1657,7 +1693,9 @@ fn build_pipeline(
             true => binary_changes_for_upload(ui, repo, build_suite, package, version)?,
             false => format!("../{}", plan::changes_filename(package, version)),
         };
-        upload_stage(ui, repo, package, version, &changes, upload, assume_yes)?;
+        upload_stage(
+            ui, repo, package, version, &changes, upload, delay_days, assume_yes,
+        )?;
     }
     if stages.tag {
         tag_stage(ui, repo)?;
@@ -1835,6 +1873,7 @@ fn ensure_debusine_workspace(
 /// The upload stage: `dput` the source `.changes` to its destination —
 /// a PPA / dput host, dput's configured default (the Debian archive —
 /// used by `update`), or a Debusine personal repository.
+#[allow(clippy::too_many_arguments)]
 fn upload_stage(
     ui: &Ui,
     repo: &Path,
@@ -1842,6 +1881,7 @@ fn upload_stage(
     version: &str,
     changes: &str,
     dest: &UploadDest,
+    delay_days: Option<u8>,
     assume_yes: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     match dest {
@@ -1854,8 +1894,13 @@ fn upload_stage(
                 ppa_preflight(ui, repo, owner, ppa, package, assume_yes)?;
             }
             let dest = target.unwrap_or("the default dput target");
-            ui.step(&format!("Upload {package} {version} to {dest}"));
-            ui.run_required(&plan::dput_argv(target, changes), repo)
+            match delay_days {
+                Some(days) => ui.step(&format!(
+                    "Upload {package} {version} to {dest}, into DELAYED/{days}"
+                )),
+                None => ui.step(&format!("Upload {package} {version} to {dest}")),
+            }
+            ui.run_required(&plan::dput_delayed_argv(target, delay_days, changes), repo)
         }
         UploadDest::Debusine {
             name,
@@ -1880,6 +1925,109 @@ fn upload_stage(
             )
         }
     }
+}
+
+/// Say whether this `update` is a non-maintainer upload and settle its
+/// DELAYED queue (whether the destination has one is checked before
+/// any stage). An NMU to the archive without `--delayed` asks at a
+/// terminal, and
+/// fails otherwise, since an NMU sent with no delay can't be held back
+/// afterwards (`--delayed none` says so outright).
+fn nmu_delay(
+    ui: &Ui,
+    repo: &Path,
+    dest: &UploadDest,
+    opts: &UpdateOptions,
+) -> Result<(Option<crate::nmu::Nmu>, crate::nmu::Delay), Box<dyn std::error::Error>> {
+    use crate::nmu::Delay;
+    if !opts.stages.upload {
+        return Ok((None, Delay::None));
+    }
+    let archive = uploads_to_archive(dest);
+    if ui.dry_run && opts.stages.import {
+        eprintln!(
+            "note: under --dry-run the import writes no changelog entry, so whether \
+             this is a non-maintainer upload is judged from the entry already there"
+        );
+    }
+    let changelog = std::fs::read_to_string(repo.join("debian/changelog"))?;
+    let control = std::fs::read_to_string(repo.join("debian/control")).unwrap_or_default();
+    let Some(nmu) = crate::nmu::detect(&changelog, &control) else {
+        return Ok((None, opts.delayed.unwrap_or(Delay::None)));
+    };
+    let (package, version) = top_package_version(repo)?;
+    println!(
+        "{package} {version} is a non-maintainer upload: {} is not in Maintainer \
+         or Uploaders",
+        nmu.signer
+    );
+    for problem in &nmu.problems {
+        eprintln!("warning: {problem}");
+    }
+    if !archive {
+        return Ok((Some(nmu), Delay::None));
+    }
+    let delay = match opts.delayed {
+        Some(delay) => delay,
+        None if ui.dry_run => {
+            eprintln!(
+                "note: a real run asks how long the NMU waits in DELAYED; pass \
+                 --delayed <DAYS|none> to see that upload"
+            );
+            Delay::None
+        }
+        None if opts.assume_yes || !std::io::IsTerminal::is_terminal(&std::io::stdin()) => {
+            return Err(format!(
+                "{package} {version} is a non-maintainer upload: pass --delayed <DAYS> \
+                 for the DELAYED queue, or --delayed none to upload with no delay"
+            )
+            .into());
+        }
+        None => {
+            let choices = [
+                Delay::Days(0),
+                Delay::Days(2),
+                Delay::Days(5),
+                Delay::Days(15),
+                Delay::None,
+            ];
+            let labels: Vec<String> = choices
+                .iter()
+                .map(|d| match d {
+                    Delay::Days(days) => format!("DELAYED/{days}"),
+                    Delay::None => "no delay".to_string(),
+                })
+                .collect();
+            let picked = ui
+                .choose(
+                    "How long should the NMU wait before it enters the archive?",
+                    &labels,
+                )
+                .ok_or("no delay chosen; aborted")?;
+            choices[picked]
+        }
+    };
+    Ok((Some(nmu), delay))
+}
+
+/// After an NMU's upload, print what is left to do on its bugs, which
+/// dbranch doesn't send: the `bts` tag and, for a DELAYED upload, the
+/// note saying how long it waits.
+fn nmu_followup(
+    repo: &Path,
+    nmu: &crate::nmu::Nmu,
+    delay: crate::nmu::Delay,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (package, version) = top_package_version(repo)?;
+    let lines = crate::nmu::followup(nmu, &package, &version, delay);
+    if lines.is_empty() {
+        return Ok(());
+    }
+    println!("\nOn the bug tracker, to do by hand (dbranch sends nothing there):");
+    for line in lines {
+        println!("    {line}");
+    }
+    Ok(())
 }
 
 /// Whether an upload stays in the Debian archive's own upload queue,
@@ -3502,6 +3650,7 @@ mod tests {
             urgency: "medium".to_string(),
             assume_yes: false,
             with_binaries: false,
+            delayed: None,
         };
         update(&ui_dry(), dir.path(), &opts).unwrap();
     }
@@ -4338,6 +4487,7 @@ mod tests {
             urgency: "medium".to_string(),
             assume_yes: false,
             with_binaries: false,
+            delayed: None,
         };
         update(&ui_dry(), dir.path(), &opts).unwrap();
     }
@@ -4365,6 +4515,7 @@ mod tests {
             urgency: "medium".to_string(),
             assume_yes: false,
             with_binaries: false,
+            delayed: None,
         };
         update(&ui_dry(), dir.path(), &opts).unwrap();
     }
@@ -4745,6 +4896,7 @@ E: damo: an-error\n";
             "3.2.8-1",
             changes,
             &UploadDest::Dput(None),
+            Some(2),
             true,
         )
         .unwrap();
@@ -4755,6 +4907,7 @@ E: damo: an-error\n";
             "3.2.8-1",
             changes,
             &UploadDest::Dput(Some("ppa:michel/damo".to_string())),
+            None,
             true,
         )
         .unwrap();
@@ -4962,6 +5115,7 @@ E: damo: an-error\n";
             urgency: "medium".to_string(),
             assume_yes: false,
             with_binaries: false,
+            delayed: None,
         };
         update(&ui_dry(), p, &opts).unwrap();
         // Packaged from upstream's git: the release tag (from the
@@ -5075,6 +5229,7 @@ E: damo: an-error\n";
             urgency: "medium".to_string(),
             assume_yes: false,
             with_binaries: false,
+            delayed: None,
         };
         update(&ui_dry(), p, &opts).unwrap();
         // Naming a remote that does not exist is an error, not a fallback.

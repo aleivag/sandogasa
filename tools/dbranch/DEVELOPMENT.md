@@ -390,6 +390,43 @@ is safe whether or not the check could tell:
   experimental stay as built, and the first upload to unstable after
   them is source-only, since the names are no longer new.
 
+### Non-maintainer uploads
+
+`update` calls an upload an NMU the way `dch` does: the address that
+signs the top changelog entry is in neither `Maintainer` nor
+`Uploaders` of the source stanza (a binary stanza's `Maintainer` doesn't
+count, and comment lines inside `Uploaders` are skipped). An entry
+starting "Team upload." is a team member's, not an NMU, whatever the
+two fields say. The Developer's Reference ("When and how to do an NMU") then
+expects an NMU version, an entry starting "Non-maintainer upload.", a
+delay, and two things on each closed bug: the debdiff, and a note once
+the upload is in DELAYED.
+
+- **The version and first line are warnings, not errors**: the
+  reference's version rules have exceptions (a new upstream version is
+  `-0.1`), so `dbranch` says what it expected and goes on.
+- **An NMU never goes out with no delay by accident**: without
+  `--delayed`, a terminal run asks, offering the reference's 0, 2, 5 and
+  15 days and no delay, and any other run fails naming `--delayed
+  <days>` and `--delayed none`. A DELAYED upload can be cancelled; one
+  already in the archive can't. `none` is a value of the same flag
+  rather than a `--no-delay`, so the two can't contradict each other,
+  and 0 stays what dput means by it: the DELAYED queue with no wait,
+  which differs from no delay.
+- **Settled before the work**: `--delayed` with mentors, a PPA or
+  Debusine, which have no DELAYED queue, fails before any stage runs,
+  and `--delayed` without the upload stage gets a warning. The NMU
+  check and its question come once the entry is written: after the
+  import, when that stage runs (a dry run, which writes no entry,
+  says it judges the one already there), and otherwise before any
+  stage that builds on it.
+- **The BTS steps are printed, not run**: `bts` sends mail, and so does
+  the note, both writes to a public tracker, so `update` prints the
+  `bts tag` command and the note's text after a successful upload to
+  the archive, and sends neither; a dry run, or an upload to mentors or
+  Debusine, leaves nothing for the bug to be pending on. The debdiff, a delay suggested from the bug's severity
+  and age, and cancelling with `dcut` are #325.
+
 ### Debusine uploads (`--debusine`)
 
 Uploading to a [Debusine personal

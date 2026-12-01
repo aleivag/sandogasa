@@ -693,10 +693,21 @@ pub fn git_config_argv(key: &str, value: &str) -> Vec<String> {
 /// target so dput uses its configured default (the Debian archive) —
 /// used by the Debian-branch `update` flow.
 pub fn dput_argv(target: Option<&str>, changes: &str) -> Vec<String> {
-    match target {
-        Some(t) => argv(&["dput", t, changes]),
-        None => argv(&["dput", changes]),
+    dput_delayed_argv(target, None, changes)
+}
+
+/// `dput [--delayed <days>] [<target>] <changes>` — upload, to the
+/// `DELAYED/<days>` queue when `days` is given. The long form of `-e`
+/// (dput and dput-ng both take either), so the printed command says
+/// what it does.
+pub fn dput_delayed_argv(target: Option<&str>, days: Option<u8>, changes: &str) -> Vec<String> {
+    let mut v = argv(&["dput"]);
+    if let Some(days) = days {
+        v.extend(["--delayed".to_string(), days.to_string()]);
     }
+    v.extend(target.map(str::to_string));
+    v.push(changes.to_string());
+    v
 }
 
 /// The dput host for Debusine uploads. Its dput-ng profile ships in
@@ -1185,6 +1196,25 @@ mod tests {
         assert_eq!(
             dput_argv(None, "../damo_1_source.changes"),
             ["dput", "../damo_1_source.changes"]
+        );
+        assert_eq!(
+            dput_delayed_argv(None, Some(2), "../libdeflate_1.25-1.1_source.changes"),
+            [
+                "dput",
+                "--delayed",
+                "2",
+                "../libdeflate_1.25-1.1_source.changes"
+            ]
+        );
+        assert_eq!(
+            dput_delayed_argv(Some("ftp-master"), Some(0), "../x_1_source.changes"),
+            [
+                "dput",
+                "--delayed",
+                "0",
+                "ftp-master",
+                "../x_1_source.changes"
+            ]
         );
     }
 
