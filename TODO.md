@@ -175,6 +175,32 @@ Worth contrasting with Fedora in the report: rpmlint reads `%description`
 straight from the spec, so the equivalent problem is caught before
 anything is built.
 
+## File: bts reply mails the quoted author, not the bug (2026-12-01)
+
+Not a sandogasa task: a Debian bug to file against `devscripts` when
+there is time to follow it up, parked here so it is not lost. Michel
+decides when, and the report goes through the AI-policy check first.
+
+Found while designing `dbranch`'s NMU follow-up (#325), with devscripts
+2.26.15. `bts --no-action reply 1145454 , tag + pending` builds a reply
+addressed only to the author of the quoted message, with no
+`1145454@bugs.debian.org` in To or Cc, so the mail, `Control:` line
+included, would never reach the bug. In `bts_reply`, To comes from the
+quoted message's `From:` and Cc from its `Cc:`, and nothing adds the
+bug's address.
+
+Two smaller problems on the same path:
+
+- It dies with "download() called but no cachedir!" unless
+  `~/.cache/devscripts/bts` already exists; `bts reply` doesn't create
+  it.
+- With the default cache mode it then fails with "reading bug mbox
+  failed" (an uninitialized `$filemsg` at line 1979, where an inner
+  `my` shadows the outer variable); `--cache-mode=mbox` gets past it.
+
+Check against devscripts' current Git before filing, in case a release
+after 2.26.15 fixed any of them.
+
 ## cpu-sig-tracker and cbspkg: what the Proposed Updates flow still needs (2026-11-09)
 
 rsync's CVE-2026-119741 fix went through the whole flow on 2026-11-09:
