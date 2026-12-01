@@ -47,10 +47,10 @@ pub struct DelayedMail {
 /// ftp-master's deferred status.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Deferred {
-    /// When it leaves the queue (`Delayed-Until`).
+    /// When it leaves the queue (`Delayed-Until`). The status's
+    /// `Delay-Remaining` is left out: it stays at what it was when the
+    /// upload arrived instead of counting down.
     pub until: String,
-    /// How long that is from now (`Delay-Remaining`, `1 days 23:57`).
-    pub remaining: String,
 }
 
 /// ftp-master's machine-readable list of the uploads in the DELAYED
@@ -141,7 +141,6 @@ pub fn deferred_entry(status: &str, package: &str, version: &str) -> Option<Defe
         {
             return Some(Deferred {
                 until: field("Delayed-Until").unwrap_or_default(),
-                remaining: field("Delay-Remaining").unwrap_or_default(),
             });
         }
     }
@@ -516,7 +515,6 @@ Changes:
             deferred_entry(status, "libdeflate", "1.25-1.1"),
             Some(Deferred {
                 until: "2026-12-03 11:53:05".to_string(),
-                remaining: "1 days 23:57".to_string(),
             })
         );
         assert_eq!(deferred_entry(status, "libdeflate", "1.25-1.2"), None);

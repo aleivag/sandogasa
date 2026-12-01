@@ -2061,6 +2061,9 @@ fn nmu_followup(
         && (days == 0 || in_deferred_queue(ui, repo, &package, &version)?)
     {
         let pending = pending_bugs(ui, repo, &nmu.closes)?;
+        for bug in &pending {
+            println!("#{bug} is tagged pending already; no mail needed");
+        }
         for bug in nmu.closes.iter().filter(|b| !pending.contains(b)) {
             let mail = crate::nmu::delayed_mail(*bug, &package, &version, days);
             tell_bug(ui, repo, &mail, assume_yes)?;
@@ -2107,8 +2110,8 @@ fn in_deferred_queue(
     match crate::nmu::deferred_entry(&out, package, version) {
         Some(entry) => {
             println!(
-                "{package} {version} is in the DELAYED queue until {} ({} left)",
-                entry.until, entry.remaining
+                "{package} {version} is in the DELAYED queue until {}",
+                entry.until
             );
             Ok(true)
         }

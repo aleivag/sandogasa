@@ -445,10 +445,13 @@ the upload is in DELAYED.
   uploading, so the usual flow needs no second command.
 - **The bug is not mailed before ftp-master lists the upload**: for a
   DELAYED upload, `notify` reads ftp-master's machine-readable deferred
-  status (`/deferred/status`, stanzas with `Source`, `Version`,
-  `Delayed-Until` and `Delay-Remaining`) and mails the bug only when
+  status (`/deferred/status`, stanzas with `Source`, `Version` and
+  `Delayed-Until`) and mails the bug only when
   this version is listed, matching `Version` with or without the epoch
-  (the status keeps it, from the `.changes`). The merge request note
+  (the status keeps it, from the `.changes`). It reports `Delayed-Until`
+  alone: the status's `Delay-Remaining` keeps the value it had when the
+  upload arrived (still `1 days 23:57` for libdeflate 40 minutes later,
+  2026-12-01). The merge request note
   doesn't wait on it, and DELAYED/0, processed at the next queue run and
   rarely listed, skips the check. No mail came from ftp-master when libdeflate
   1.25-1.1 entered DELAYED/2 (2026-12-01), so this listing is the

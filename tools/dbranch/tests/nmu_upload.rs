@@ -260,6 +260,10 @@ fn a_bug_tagged_pending_already_gets_no_mail() {
     let (ok, out, _) = upload(&dir, &["--upload-target", "ftp-master", "--delayed", "2"]);
     assert!(ok, "{out}");
     assert!(!out.contains("Send this mail"), "{out}");
+    assert!(
+        out.contains("#1145454 is tagged pending already; no mail needed"),
+        "{out}"
+    );
     assert!(out.contains("Note for https://"), "{out}");
 }
 
@@ -514,7 +518,7 @@ fn notify_waits_until_the_upload_is_in_the_delayed_queue() {
     );
     assert!(ok, "{out}");
     assert!(
-        out.contains("in the DELAYED queue until 2026-12-03 11:53:05 (1 days 23:57 left)"),
+        out.contains("in the DELAYED queue until 2026-12-03 11:53:05\n"),
         "{out}"
     );
     assert!(out.contains("Send this mail"), "{out}");
