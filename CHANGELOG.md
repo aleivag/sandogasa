@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### sandogasa-report lists notes from the same minute in the order written
+
+When several notes were written on one host in the same minute,
+`sandogasa-report notes` and `report --notes` listed the second and
+third (`<stem>-2.md`, `<stem>-3.md`) before the first, and a tenth
+before the second: file names were compared as text, where `-` sorts
+before `.`. A `-N` suffix is now compared as a number, the name
+without one counting as the first. Notes of one day are now ordered by
+file name rather than by whole path, so those in a private directory
+fall between the public ones by the time in their names, instead of
+being grouped by directory (Fixes #330).
+
 ### dbranch tells an NMU's bugs and merge request about the upload
 
 After `dbranch update` uploaded an NMU, telling the bug that the fix

@@ -15,7 +15,8 @@
 //! ```
 //!
 //! Files live at `<dir>/<year>/<date>T<HHMM>-<host>.md`, in local
-//! time, with `-2`, `-3` appended on a clash within the same minute.
+//! time, with `-2`, `-3` appended on a clash within the same minute,
+//! listed after the first.
 //!
 //! Notes are read from several directories: the public ones, which
 //! may be synced, and private ones, kept local for notes on embargoed
@@ -459,7 +460,7 @@ pub fn load_all(dir: &Path) -> (Vec<Stored>, Vec<String>) {
             Err(e) => warnings.push(format!("skipping {}: {e}", path.display())),
         }
     }
-    found.sort_by(|a, b| (a.note.date, &a.path).cmp(&(b.note.date, &b.path)));
+    found.sort_by(|a, b| sort_key(a).cmp(&sort_key(b)));
     (found, warnings)
 }
 
@@ -477,7 +478,7 @@ pub fn load_dirs(dirs: &[NoteDir]) -> (Vec<Stored>, Vec<String>) {
         }));
         warnings.extend(w);
     }
-    found.sort_by(|a, b| (a.note.date, &a.path).cmp(&(b.note.date, &b.path)));
+    found.sort_by(|a, b| sort_key(a).cmp(&sort_key(b)));
     (found, warnings)
 }
 
@@ -860,6 +861,29 @@ pub fn save_moves(
     root.insert("notes".into(), toml::Value::Table(notes));
     cf.save(&toml::Value::Table(root))
         .map_err(|e| format!("cannot write {}: {e}", cf.path().display()))
+}
+
+/// The order notes are listed in: by day, then by file name, which
+/// starts with the time the note was named after, so notes of one day
+/// from several directories interleave. A `-2`, `-3` suffix counts as
+/// a number after the bare name, its first: compared as text, `-`
+/// sorts before `.`, and `-2.md` would come before `.md`.
+fn sort_key(stored: &Stored) -> (NaiveDate, &str, u32, &Path) {
+    let stem = stored
+        .path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let (base, n) = match stem.rsplit_once('-') {
+        Some((base, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
+            match n.parse() {
+                Ok(n) => (base, n),
+                Err(_) => (stem, 1),
+            }
+        }
+        _ => (stem, 1),
+    };
+    (stored.note.date, base, n, &stored.path)
 }
 
 /// The bug number of a Red Hat Bugzilla short form: `rhbz#N`,
@@ -1981,6 +2005,72 @@ mod tests {
             std::fs::read_to_string(&b).unwrap(),
             "date: 2026-11-18\n\nsecond\n"
         );
+    }
+
+    #[test]
+    fn notes_written_in_the_same_minute_are_listed_in_the_order_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = at("2026-12-01 21:45");
+        for (text, host) in [
+            ("first", "web-1"),
+            ("second", "web-1"),
+            ("third", "web-1"),
+            ("fourth", "web-1"),
+            ("fifth", "web-1"),
+            ("sixth", "web-1"),
+            ("seventh", "web-1"),
+            ("eighth", "web-1"),
+            ("ninth", "web-1"),
+            ("tenth", "web-1"),
+        ] {
+            save(dir.path(), &note(None, "2026-12-01", text), now, host).unwrap();
+        }
+        save(
+            dir.path(),
+            &note(None, "2026-12-01", "a minute later"),
+            at("2026-12-01 21:46"),
+            "web-1",
+        )
+        .unwrap();
+        let (found, warnings) = load_all(dir.path());
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let texts: Vec<&str> = found.iter().map(|s| s.note.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "first",
+                "second",
+                "third",
+                "fourth",
+                "fifth",
+                "sixth",
+                "seventh",
+                "eighth",
+                "ninth",
+                "tenth",
+                "a minute later"
+            ]
+        );
+    }
+
+    #[test]
+    fn notes_of_one_day_from_several_directories_are_listed_by_time() {
+        let public = tempfile::tempdir().unwrap();
+        let private = tempfile::tempdir().unwrap();
+        for (dir, text, time) in [
+            (&public, "morning", "2026-12-01 09:00"),
+            (&private, "noon", "2026-12-01 12:00"),
+            (&public, "evening", "2026-12-01 18:00"),
+        ] {
+            save(dir.path(), &note(None, "2026-12-01", text), at(time), "box").unwrap();
+        }
+        let dirs = [public.path(), private.path()].map(|path| NoteDir {
+            path: path.into(),
+            private: path == private.path(),
+        });
+        let (found, _) = load_dirs(&dirs);
+        let texts: Vec<&str> = found.iter().map(|s| s.note.text.as_str()).collect();
+        assert_eq!(texts, ["morning", "noon", "evening"]);
     }
 
     #[test]

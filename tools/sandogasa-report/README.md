@@ -277,7 +277,8 @@ Reviewed to unblock the foo update.
 Files are named `<year>/<date>T<HHMM>-<host>.md` after the local time
 they were written and the machine's short host name, with `-2`, `-3`
 for more in the same minute, so machines syncing the directory never
-write the same file. Headers other than `url`, `date` and `by` are
+write the same file. Notes are listed by `date:`, then by file name,
+a `-2` after the note without a suffix and `-10` after `-9`. Headers other than `url`, `date` and `by` are
 kept as they are. Notes go in `[notes] dir` from the per-user overlay (`config` asks for
 it), an absolute path or one starting with `~/` for the home
 directory, else
