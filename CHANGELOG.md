@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### cpu-sig-tracker config keeps the GitLab token when a later check fails
+
+`cpu-sig-tracker config` saved nothing until every prompt had been
+answered and checked, so when the JIRA credentials could not be
+checked (a token JIRA refused, or a network that cannot reach
+Atlassian), the run ended with an error and
+the GitLab token that gitlab.com had just accepted was lost with it,
+to be pasted again on every retry. The GitLab token is now saved as
+soon as gitlab.com accepts it, in the keyring or the config file as
+before, and the next run offers it as the saved value. The JIRA
+credentials and the NVD key are still saved together at the end of
+the run, so a failed JIRA check still loses what was typed for JIRA
+(Fixes #333).
+
 ### sandogasa-report names a note after when the work was done
 
 A note written after the work it records was named after the time it

@@ -46,13 +46,21 @@ fn run_inner(args: &sandogasa_cli::ConfigArgs) -> Result<(), Box<dyn std::error:
     if let Some(n) = existing.nvd.as_mut() {
         args.ask_anew(&nvd_host, &mut n.api_key);
     }
-    let gitlab_token = match keep(&gitlab_host) {
-        true => existing
+    let path = config::config_path();
+    let existed = path.exists();
+    let gitlab_asked = !keep(&gitlab_host);
+    let gitlab_token = match gitlab_asked {
+        false => existing
             .gitlab
             .as_ref()
             .map(|g| g.access_token.clone())
             .unwrap_or_default(),
-        false => prompt_gitlab_token(existing.gitlab.as_ref(), args.review_secret(&gitlab_host))?,
+        true => {
+            let token =
+                prompt_gitlab_token(existing.gitlab.as_ref(), args.review_secret(&gitlab_host))?;
+            save_gitlab(&token, &before)?;
+            token
+        }
     };
     let jira = match keep(&jira_host) {
         true => existing.jira.as_ref().map(|j| JiraConfig {
@@ -79,9 +87,16 @@ fn run_inner(args: &sandogasa_cli::ConfigArgs) -> Result<(), Box<dyn std::error:
         false => prompt_nvd_key(existing.nvd.as_ref(), args.review_secret(&nvd_host))?,
     };
     let mut cfg = to_save(gitlab_token, jira, existing.jira, nvd_key);
-    let path = config::config_path();
-    let existed = path.exists();
-    save(&mut cfg, &before)?;
+    // A GitLab token asked for is saved already. Its slot is the first,
+    // so the other slots keep their places without it.
+    let rest = match gitlab_asked {
+        true => {
+            cfg.gitlab = None;
+            &before[1..]
+        }
+        false => &before[..],
+    };
+    save(&mut cfg, rest)?;
     if let Some(e) = email {
         share_email(&e, &args.reenable())?;
     }
@@ -160,6 +175,19 @@ fn save(cfg: &mut Config, before: &[Before]) -> Result<(), Box<dyn std::error::E
         crate::secrets::slots,
     )?;
     Ok(())
+}
+
+/// Save the GitLab token on its own, once GitLab has accepted it, so a
+/// Jira or NVD check failing later in the run does not lose it.
+/// `before` is every slot's state, the GitLab slot's first.
+fn save_gitlab(token: &str, before: &[Before]) -> Result<(), Box<dyn std::error::Error>> {
+    let mut cfg = Config {
+        gitlab: Some(GitlabConfig {
+            access_token: token.to_string(),
+        }),
+        ..Config::default()
+    };
+    save(&mut cfg, &before[..1])
 }
 
 fn prompt_gitlab_token(
@@ -807,6 +835,65 @@ mod tests {
         assert_eq!(kept.as_deref(), Some("glpat-1"));
         assert!(!config::config_path().exists());
         assert!(!dir.path().join("sandogasa/config.toml").exists());
+        clear_keyring();
+        drop(rt);
+    }
+
+    /// A Jira check that fails ends the run, but the GitLab token GitLab
+    /// accepted before it is kept, and is offered as the saved one next
+    /// time rather than asked for again.
+    #[test]
+    #[serial_test::serial]
+    fn a_failed_jira_check_keeps_the_gitlab_token() {
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(
+            Mock::given(path("/api/v4/user"))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_json(serde_json::json!({"id": 1})),
+                )
+                .expect(1)
+                .mount(&server),
+        );
+        rt.block_on(
+            Mock::given(path("/_edge/tenant_info"))
+                .respond_with(ResponseTemplate::new(503))
+                .mount(&server),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let _env = env(dir.path());
+        let _hosts = EnvGuard::new(&[
+            ("CPU_SIG_TRACKER_GITLAB_BASE", &server.uri()),
+            ("CPU_SIG_TRACKER_JIRA_BASE", &server.uri()),
+        ]);
+        clear_keyring();
+        let answers =
+            sandogasa_config::test_support::Answers::new(&["glpat-1", "me@example.com", "jira-1"]);
+        #[derive(clap::Parser)]
+        struct Cli {
+            #[command(flatten)]
+            config: sandogasa_cli::ConfigArgs,
+        }
+        let args = <Cli as clap::Parser>::parse_from(["cpu-sig-tracker"]).config;
+
+        assert!(run_inner(&args).is_err());
+
+        assert_eq!(answers.left(), 0, "{:?}", answers.asked());
+        let kept = crate::secrets::keyring()
+            .lookup(&crate::secrets::gitlab())
+            .unwrap();
+        assert_eq!(kept.as_deref(), Some("glpat-1"));
+        let unasked = |q: &str, _: bool| -> bool { panic!("asked {q}") };
+        let (existing, before) = saved(false, &unasked);
+        assert_eq!(existing.gitlab.unwrap().access_token, "glpat-1");
+        assert_eq!(
+            before[0],
+            Before::Set {
+                keyring: Some("glpat-1".into())
+            }
+        );
+        assert!(existing.jira.is_none(), "{:?}", existing.jira);
         clear_keyring();
         drop(rt);
     }
