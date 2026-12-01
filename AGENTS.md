@@ -95,19 +95,31 @@ releases and the tracker to the maintainers.
 - **Ask before opening a pull request**, as for a push: it writes to
   the forge.
 - **Open the pull request from a branch of this repository, and wait
-  for its checks.** Once the commit is approved, push it to
-  `fix/<N>-<topic>` and open a pull request from the template, with the
-  issue linked by the commit's own word (`Refs #N` for a step; with no
-  issue, mark the pull request `no-issue`). Its checks (CI, CodeQL,
-  Spelling, Markdown and the Contribution checks) find a failure before
-  it reaches `main`.
+  for its checks.** They (CI, CodeQL, Spelling, Markdown and the
+  Contribution checks) find a failure before it reaches `main`.
+  - Do the work on `fix/<N>-<topic>` itself
+    (`git switch -c fix/<N>-<topic> origin/main`, in a worktree too),
+    so the local and remote branches share a name.
+  - Once the commit is approved, push it with
+    `git push -u origin fix/<N>-<topic>` and open a pull request from
+    the template, with the issue linked by the commit's own word
+    (`Refs #N` for a step; with no issue, mark it `no-issue`).
 - **Each step of an issue gets a pull request of its own**, landed
   before the next step is built, so the human can try it in between.
-- **Land a pull request by fast-forward when the human says to, then
-  delete its branch:** `git push origin <branch>:main`. GitHub then
-  marks the pull request merged and closes the issue, and the commit
-  keeps its hash and signature, which none of the merge button's
+- **Land a pull request by fast-forward when the human says to,
+  pushing its exact head commit, and delete its branch only once the
+  pull request shows as merged.** GitHub then closes the issue, and the
+  commit keeps its hash and signature, which none of the merge button's
   methods do ("Rebase and merge" rewrites the commits too).
+  - Push `git push origin <sha>:refs/heads/main`, with `<sha>` from
+    `gh pr view <n> --json headRefOid -q .headRefOid`, as a command of
+    its own with no pipe, and check that it succeeded.
+  - Check that `gh pr view <n> --json state` says `MERGED`, then delete
+    the branch on GitHub and locally.
+  - Background: on 2026-12-01 the push for #323 named a branch that
+    existed only on GitHub, so it failed; a pipe hid the failure and
+    the branch was deleted, which closed the pull request unmerged.
+    `main` was reset so it could be reopened and landed.
 - **A pull request landed by fast-forward needs no wait for the runs on
   `main`** before the task is called done, when all of these hold. Look
   at the runs when starting the next piece of work instead, and treat a
