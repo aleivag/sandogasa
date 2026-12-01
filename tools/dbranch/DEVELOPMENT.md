@@ -23,6 +23,8 @@ tool answers `--version`/`--help` with exit 0:
 | `pbuilder-dist` | `--help` | `--version` exits 1 |
 | `dh` | `None` (PATH only) | `--version` *and* `--help` exit non-zero |
 | `dput` | `None` (PATH only) | `--version` support varies (dput vs dput-ng) |
+| `debsign` | `None` (PATH only) | only checked for a binary-including upload |
+| `rmadison` | `tool_exists` | missing means the NEW check is skipped with a note, not a failure |
 | `ubuntu-distro-info` | n/a | called directly; errors with an install hint |
 | `debian-distro-info` | n/a | `--series=<c> -r` → Debian major; for `debian/` targets only |
 
@@ -333,6 +335,60 @@ the source stage as the fix. Rules for anything touching this:
   hides that; `--yes` is still an explicit yes to both.
 - Skip the check entirely when the source stage ran in the same
   invocation — the artifact is fresh by construction.
+
+### Uploads that go through NEW include binaries
+
+dak holds an upload for ftp-master review when it brings a source
+package or a binary package name the archive doesn't have, and such an
+upload can't be source-only (Developer's Reference, "Source and binary
+uploads"; wiki.debian.org/SourceOnlyUpload, "NEW uploads and uploads
+with NEW binary packages currently cannot be source-only"). `update`
+decides before the build, which passes `--debbuildopts -sa` for any
+binary-including upload (pbuilder appends it to `DEBBUILDOPTS`, checked
+with `--debug-echo`): a new source package needs the orig, and dak
+accepts an orig it already holds when the file is the same, so `-sa`
+is safe whether or not the check could tell:
+
+- **One `rmadison` query** covers the source and every binary in
+  `debian/control`, over `unstable,experimental`. A name counts as
+  known as a source only from a row listing `source`, and as a binary
+  only from a row listing another architecture, so a source package
+  that used to build differently named binaries still reads its
+  same-named binary as new. Experimental counts because dak checks an
+  experimental upload against unstable's overrides.
+- **Only uploads to the archive's own queue are checked**:
+  `--upload-target ftp-master`, and dput's default target unless
+  `~/.dput.cf` sets a `default_host_main` other than ftp-master (a
+  sponsee's is often mentors, and dput-ng reads that file too).
+  mentors, PPAs and Debusine have no NEW, so they get binaries only
+  from `--with-binaries`.
+- **An unknown answer never turns into a binary upload**: no
+  `rmadison`, a failed query, output with lines that are not archive
+  rows, and `--dry-run` all stay source-only with a note naming
+  `--with-binaries`. Empty output is not unknown: it is what a name the
+  archive never had gets. The dry run keeps the contract that it runs
+  nothing, read-only queries included, like the PPA pre-flight, and
+  names the `.changes` after the architecture `dbranch` was built for
+  rather than asking dpkg.
+- **The binaries should be built against unstable**: `update`'s
+  `--build-suite` defaults to testing, which suits a scratch build, so a
+  binary-including upload built elsewhere gets a warning naming
+  `--build-suite unstable`. It matters most for experimental, whose
+  binaries are kept as uploaded.
+- **The binaries are never rebuilt unasked.** The upload takes
+  pbuilder's `<pkg>_<ver>_<arch>.changes` from the build suite's result
+  directory; missing, older than `HEAD`, or without the orig a new
+  source needs, it is an error naming `--stage build,upload`, unlike the
+  source package, whose rebuild is cheap and offered.
+- **Since August 2025 nothing follows acceptance for unstable**: dak
+  throws away the maintainer-built binaries of a NEW upload targeting
+  unstable and the buildds rebuild them, so no source-only upload is
+  needed for migration (debian-devel-announce, 2025-08-10, "Throw away
+  binaries for uploads to NEW targeting unstable"). Before that, the
+  2019 no-maintainer-binaries rule meant a second upload and a version
+  bump. The announcement covers unstable only: binaries uploaded to
+  experimental stay as built, and the first upload to unstable after
+  them is source-only, since the names are no longer new.
 
 ### Debusine uploads (`--debusine`)
 

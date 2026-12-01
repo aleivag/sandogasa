@@ -1,0 +1,315 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Tell whether an upload to the Debian archive will go through NEW.
+//!
+//! The archive holds an upload for ftp-master review when it brings a
+//! source package the archive has never had, or a binary package name
+//! it doesn't know yet: a package's first upload, or a SONAME bump that
+//! renames `libfoo1` to `libfoo2`. Such an upload can't be source-only
+//! (Developer's Reference, "Source and binary uploads"; the wiki's
+//! SourceOnlyUpload page), because ftp-master reviews the binaries too.
+//!
+//! The check asks `rmadison` about the source package and every binary
+//! package `debian/control` declares, in one query, and calls new
+//! whatever no row answers for. It looks in unstable and experimental
+//! together, since dak checks an upload to experimental against
+//! unstable's overrides, which a package accepted into experimental
+//! also adds to.
+
+/// The suites a name must be missing from to count as new.
+pub const NEW_CHECK_SUITES: &str = "unstable,experimental";
+
+/// What an upload brings that the archive doesn't have yet.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewNames {
+    /// The source package itself is new (its first upload).
+    pub source: Option<String>,
+    /// Binary package names the archive doesn't have.
+    pub binaries: Vec<String>,
+}
+
+impl NewNames {
+    /// Whether anything is new, so the upload goes through NEW.
+    pub fn any(&self) -> bool {
+        self.source.is_some() || !self.binaries.is_empty()
+    }
+
+    /// One line naming what is new, for the reason a binary-including
+    /// upload was chosen.
+    pub fn describe(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(src) = &self.source {
+            parts.push(format!("source package {src}"));
+        }
+        match self.binaries.len() {
+            0 => {}
+            1 => parts.push(format!("binary package {}", self.binaries[0])),
+            _ => parts.push(format!("binary packages {}", self.binaries.join(", "))),
+        }
+        format!("new to the archive: {}", parts.join("; "))
+    }
+}
+
+/// The binary package names `debian/control` declares, in file order.
+/// A name built from a substitution variable is skipped, since what it
+/// expands to isn't known before the build.
+pub fn binary_packages(control: &str) -> Vec<String> {
+    control
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(field, _)| field.eq_ignore_ascii_case("Package"))
+        .map(|(_, value)| value.trim())
+        .filter(|name| !name.is_empty() && !name.contains('$'))
+        .map(str::to_string)
+        .collect()
+}
+
+/// `rmadison -u debian -s unstable,experimental <names…>` — list what
+/// the archive has under each name, source and binary alike.
+pub fn rmadison_argv(names: &[String]) -> Vec<String> {
+    let mut v: Vec<String> = ["rmadison", "-u", "debian", "-s", NEW_CHECK_SUITES]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    v.extend(names.iter().cloned());
+    v
+}
+
+/// Compare what `rmadison` listed with the source and binary names an
+/// upload brings. Each row reads `name | version | suite | archs`; a
+/// name is known as a source when a row lists `source` among its
+/// architectures, and as a binary when a row lists anything else.
+///
+/// No output at all is the answer for names the archive has never had.
+/// Any other line that isn't a row (an error page from a proxy) makes
+/// the answer unknown, `None`, rather than read as "everything is new".
+pub fn new_names(source: &str, binaries: &[String], rmadison: &str) -> Option<NewNames> {
+    let mut known_source = false;
+    let mut known_binaries = std::collections::BTreeSet::new();
+    for line in rmadison.lines().filter(|l| !l.trim().is_empty()) {
+        let fields: Vec<&str> = line.split('|').map(str::trim).collect();
+        let [name, _version, _suite, archs] = fields[..] else {
+            return None;
+        };
+        let mut archs = archs.split(',').map(str::trim);
+        if name == source && archs.clone().any(|a| a == "source") {
+            known_source = true;
+        }
+        if archs.any(|a| a != "source") {
+            known_binaries.insert(name.to_string());
+        }
+    }
+    Some(NewNames {
+        source: (!known_source).then(|| source.to_string()),
+        binaries: binaries
+            .iter()
+            .filter(|b| !known_binaries.contains(b.as_str()))
+            .cloned()
+            .collect(),
+    })
+}
+
+/// The `default_host_main` a dput configuration (`~/.dput.cf`, read by
+/// dput and dput-ng alike) sets, which is where a plain `dput <changes>`
+/// goes; `None` when it sets none, leaving dput's own default,
+/// ftp-master.
+pub fn dput_default_host(config: &str) -> Option<String> {
+    config
+        .lines()
+        .filter_map(|line| line.split_once(['=', ':']))
+        .find(|(key, _)| key.trim() == "default_host_main")
+        .map(|(_, value)| value.trim().to_string())
+        .filter(|host| !host.is_empty())
+}
+
+/// The note suggesting experimental, when an upload to unstable brings
+/// only new binary packages: the Developer's Reference prefers those
+/// uploads to go through experimental. `None` otherwise.
+pub fn experimental_note(new: &NewNames, distribution: &str) -> Option<String> {
+    (new.source.is_none() && !new.binaries.is_empty() && distribution == "unstable").then(|| {
+        "note: the Developer's Reference prefers the first upload of new \
+         binary packages to go to experimental; set the changelog's \
+         distribution to experimental to follow it"
+            .to_string()
+    })
+}
+
+/// The binary-including `.changes` pbuilder leaves for a build: the
+/// file named `<package>_<version>_<arch>.changes` in `dir`, whichever
+/// architecture the host built, but not `_source.changes`.
+pub fn binary_changes(
+    dir: &std::path::Path,
+    package: &str,
+    version_no_epoch: &str,
+) -> Option<std::path::PathBuf> {
+    let prefix = format!("{package}_{version_no_epoch}_");
+    let mut found: Vec<_> = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_prefix(&prefix))
+                .and_then(|rest| rest.strip_suffix(".changes"))
+                .is_some_and(|arch| arch != "source" && !arch.contains('_'))
+        })
+        .collect();
+    found.sort();
+    found.into_iter().next()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CONTROL: &str = "\
+Source: fnlfmt
+Section: devel
+Build-Depends: debhelper-compat (= 13)
+
+Package: fnlfmt
+Architecture: all
+Description: formatter for Fennel
+
+Package: libfoo2
+Architecture: any
+Description: library
+
+Package: ${foo:Name}
+Architecture: any
+";
+
+    fn names(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn binary_packages_skips_substitutions() {
+        assert_eq!(binary_packages(CONTROL), names(&["fnlfmt", "libfoo2"]));
+        // Field names are case-insensitive in deb822.
+        assert_eq!(binary_packages("package: libfoo2\n"), names(&["libfoo2"]));
+    }
+
+    #[test]
+    fn rmadison_queries_both_suites_in_one_call() {
+        assert_eq!(
+            rmadison_argv(&names(&["fnlfmt", "libfoo2"])),
+            names(&[
+                "rmadison",
+                "-u",
+                "debian",
+                "-s",
+                "unstable,experimental",
+                "fnlfmt",
+                "libfoo2"
+            ])
+        );
+    }
+
+    #[test]
+    fn nothing_listed_means_a_new_source_and_binaries() {
+        let new = new_names("fnlfmt", &names(&["fnlfmt"]), "\n").unwrap();
+        assert_eq!(new.source.as_deref(), Some("fnlfmt"));
+        assert_eq!(new.binaries, names(&["fnlfmt"]));
+        assert!(new.any());
+        assert_eq!(
+            new.describe(),
+            "new to the archive: source package fnlfmt; binary package fnlfmt"
+        );
+    }
+
+    #[test]
+    fn a_renamed_library_package_is_new_on_its_own() {
+        let out = "\
+foo        | 1.0-1  | unstable   | source
+libfoo1    | 1.0-1  | unstable   | amd64, arm64
+foo-tools  | 1.0-1  | experimental | amd64
+";
+        let new = new_names("foo", &names(&["libfoo2", "foo-tools"]), out).unwrap();
+        assert_eq!(new.source, None);
+        assert_eq!(new.binaries, names(&["libfoo2"]));
+        assert_eq!(new.describe(), "new to the archive: binary package libfoo2");
+    }
+
+    #[test]
+    fn a_source_row_does_not_make_a_same_named_binary_known() {
+        // The source is in the archive, but no binary of that name is
+        // (the package used to build only differently named binaries).
+        let out = "foo | 1.0-1 | unstable | source\n";
+        let new = new_names("foo", &names(&["foo", "bar"]), out).unwrap();
+        assert_eq!(new.source, None);
+        assert_eq!(new.binaries, names(&["foo", "bar"]));
+        assert_eq!(
+            new.describe(),
+            "new to the archive: binary packages foo, bar"
+        );
+    }
+
+    #[test]
+    fn known_everything_is_not_new() {
+        let out = "\
+lua5.4      | 5.4.9-2  | unstable | source, amd64, arm64
+liblua5.4-0 | 5.4.9-2  | unstable | amd64, arm64
+";
+        let new = new_names("lua5.4", &names(&["lua5.4", "liblua5.4-0"]), out).unwrap();
+        assert!(!new.any());
+    }
+
+    #[test]
+    fn output_that_is_not_rows_is_unknown_not_new() {
+        let out = "<html><body>502 Bad Gateway</body></html>\n";
+        assert_eq!(new_names("lua5.4", &names(&["lua5.4"]), out), None);
+    }
+
+    #[test]
+    fn dput_default_host_reads_default_host_main() {
+        let cf = "[DEFAULT]\ndefault_host_main = mentors\n\n[mentors]\nfqdn = mentors.debian.net\n";
+        assert_eq!(dput_default_host(cf).as_deref(), Some("mentors"));
+        assert_eq!(
+            dput_default_host("default_host_main: ftp-master\n").as_deref(),
+            Some("ftp-master")
+        );
+        assert_eq!(dput_default_host("[DEFAULT]\ndefault_host_main =\n"), None);
+        assert_eq!(dput_default_host(""), None);
+    }
+
+    #[test]
+    fn experimental_suggested_only_for_new_binaries_to_unstable() {
+        let bins = NewNames {
+            source: None,
+            binaries: names(&["libfoo2"]),
+        };
+        assert!(experimental_note(&bins, "unstable").is_some());
+        assert!(experimental_note(&bins, "experimental").is_none());
+        let src = NewNames {
+            source: Some("foo".into()),
+            binaries: names(&["foo"]),
+        };
+        assert!(experimental_note(&src, "unstable").is_none());
+        assert!(experimental_note(&NewNames::default(), "unstable").is_none());
+    }
+
+    #[test]
+    fn binary_changes_finds_the_host_architecture_build() {
+        let dir = tempfile::tempdir().unwrap();
+        for f in [
+            "foo_1.0-1_source.changes",
+            "foo_1.0-1_amd64.changes",
+            "foo_1.0-1_amd64.buildinfo",
+            "foo_1.0-2_amd64.changes",
+            "foo-bar_1.0-1_amd64.changes",
+        ] {
+            std::fs::write(dir.path().join(f), "").unwrap();
+        }
+        assert_eq!(
+            binary_changes(dir.path(), "foo", "1.0-1"),
+            Some(dir.path().join("foo_1.0-1_amd64.changes"))
+        );
+        assert_eq!(binary_changes(dir.path(), "foo", "9-1"), None);
+        assert_eq!(
+            binary_changes(&dir.path().join("missing"), "foo", "1.0-1"),
+            None
+        );
+    }
+}

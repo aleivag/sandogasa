@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### dbranch uploads the binaries when a package goes through NEW
+
+`dbranch update` always uploaded a source-only `.changes`, which the
+archive rejects for a package's first upload: anything bringing a
+source or binary package the archive doesn't have yet goes through NEW,
+where ftp-master reviews the binaries too, and that includes a SONAME
+bump renaming `libfoo1` to `libfoo2`. The upload stage now asks
+`rmadison` about the source and every binary package in
+`debian/control`, and when any is new it says which, signs the
+binary-including `.changes` the build stage's pbuilder run left and
+uploads that instead, with the orig tarball. When only binary packages
+are new, it points out that the Developer's Reference prefers
+experimental for them, and it warns when the binaries were built
+against anything but unstable. `--with-binaries` includes the binaries
+without the check, for when it can't run. After a NEW upload to
+unstable is accepted, nothing more needs uploading: since August 2025
+the archive replaces its binaries with the buildds' (Refs #321).
+
 ### Releases attach `dist-manifest.json` again
 
 v0.29.1 was published without `dist-manifest.json`, the release

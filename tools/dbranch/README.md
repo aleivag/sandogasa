@@ -176,7 +176,7 @@ dbranch update [<branch>] [--stage <list>] [-C <dir>]
     [--build-suite <suite>] [--upstream-remote <name>]
     [--upstream-version <v>] [--nowait] [--yes]
     [--upload-target <host> | --debusine <name>]
-    [--debusine-project <project>]
+    [--debusine-project <project>] [--with-binaries]
     [--refresh-chroot | --no-refresh-chroot] [--urgency <level>]
     [--dry-run] [--explain] [--quiet]
 dbranch watch-ci [<branch>] [-C <dir>] [--dry-run] [--explain]
@@ -682,6 +682,32 @@ Like `rpmbuild`'s build stages, `--stage` selects what to run
   genuine first upload is confirmed once (like trusting a new SSH host).
   `--yes` or a non-interactive run warns and proceeds instead of
   prompting; a missing `curl` skips the check.
+
+  An `update` upload to the Debian archive (`--upload-target
+  ftp-master`, or dput's default target unless `~/.dput.cf` sets
+  another `default_host_main`) that brings a source or binary package
+  the archive doesn't have yet goes through NEW, where ftp-master
+  reviews the binaries as well, so it can't be source-only: a package's
+  first upload, or a SONAME bump that renames `libfoo1` to `libfoo2`.
+  `dbranch` asks `rmadison -u debian -s unstable,experimental` about the
+  source package and each binary package in `debian/control`, and when
+  any is missing it says which, signs the `.changes` the `build` stage's
+  pbuilder run left (`debsign`) and uploads that instead. For such an
+  upload the build passes `--debbuildopts -sa`, so that `.changes`
+  carries the orig tarball, which a new source package needs and the
+  archive accepts again when it already has it. Build with
+  `--build-suite unstable` for it; `dbranch` warns about any other
+  chroot. When only binary packages
+  are new and the changelog says `unstable`, it notes that the
+  Developer's Reference prefers such uploads to go to experimental.
+  The binaries come from the build, so run `build` first, in the same
+  run or an earlier one from the same commit; a missing or older
+  `.changes` stops the upload with a message naming the stage.
+
+  `--with-binaries` includes the binaries when the check finds nothing
+  new, or can't run: without `rmadison`, when it fails or prints
+  something other than archive rows, and under `--dry-run`, which shows
+  the check without running it.
 
   > **dput over sftp:** with a `"method": "sftp"` dput profile,
   > dput-ng uploads via paramiko, which prompts to trust the host's SSH

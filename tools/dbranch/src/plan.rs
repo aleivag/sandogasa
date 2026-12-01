@@ -338,10 +338,23 @@ pub fn gbp_export_orig_argv() -> Vec<String> {
     ])
 }
 
-/// `pbuilder-dist <codename> ../<pkg>_<version>.dsc` — scratch-build
-/// the source package in the codename's chroot.
-pub fn pbuilder_argv(codename: &str, dsc_relpath: &str) -> Vec<String> {
-    argv(&["pbuilder-dist", codename, dsc_relpath])
+/// `pbuilder-dist <codename> ../<pkg>_<version>.dsc [--debbuildopts -sa]`
+/// — scratch-build the source package in the codename's chroot.
+/// `include_orig` makes the build's `.changes` offer the orig tarball,
+/// which an upload of those binaries needs when the source package is
+/// new to the archive.
+pub fn pbuilder_argv(codename: &str, dsc_relpath: &str, include_orig: bool) -> Vec<String> {
+    let mut v = argv(&["pbuilder-dist", codename, dsc_relpath]);
+    if include_orig {
+        v.extend(argv(&["--debbuildopts", "-sa"]));
+    }
+    v
+}
+
+/// `debsign <changes>` — sign a `.changes` pbuilder left unsigned, so
+/// the archive accepts the upload.
+pub fn debsign_argv(changes: &str) -> Vec<String> {
+    argv(&["debsign", changes])
 }
 
 /// `pbuilder-dist <codename> create` — build the codename's base
@@ -1388,12 +1401,26 @@ mod tests {
             ]
         );
         assert_eq!(
-            pbuilder_argv("questing", "../damo_3.2.8-1~questing+1.dsc"),
+            pbuilder_argv("questing", "../damo_3.2.8-1~questing+1.dsc", false),
             [
                 "pbuilder-dist",
                 "questing",
                 "../damo_3.2.8-1~questing+1.dsc"
             ]
+        );
+        assert_eq!(
+            pbuilder_argv("testing", "../fnlfmt_0.3.2-1.dsc", true),
+            [
+                "pbuilder-dist",
+                "testing",
+                "../fnlfmt_0.3.2-1.dsc",
+                "--debbuildopts",
+                "-sa"
+            ]
+        );
+        assert_eq!(
+            debsign_argv("/p/fnlfmt_0.3.2-1_amd64.changes"),
+            ["debsign", "/p/fnlfmt_0.3.2-1_amd64.changes"]
         );
         assert_eq!(
             pbuilder_create_argv("questing"),

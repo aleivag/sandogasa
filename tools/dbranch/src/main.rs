@@ -549,6 +549,20 @@ names its project here. Requires --debusine."
         #[arg(long, value_name = "TARGET", help_heading = "Upload")]
         upload_target: Option<String>,
 
+        /// Upload stage: include the binaries the build stage makes.
+        #[arg(
+            long,
+            help_heading = "Upload",
+            long_help = "\
+Upload stage: send the binary-including .changes the build stage's
+pbuilder run leaves (signed with debsign) instead of the source-only
+one. An upload to the Debian archive that brings a source or binary
+package new to it goes through NEW, which needs the binaries, so
+dbranch checks with rmadison and includes them without this flag;
+pass it when that check can't run, or to include them anyway."
+        )]
+        with_binaries: bool,
+
         /// Print the commands without running anything (a tutorial).
         #[arg(long, help_heading = "Writing")]
         dry_run: bool,
@@ -811,6 +825,7 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
             upload_target,
             debusine,
             debusine_project,
+            with_binaries,
             dry_run,
             explain,
             quiet,
@@ -841,6 +856,7 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
                 chroot_refresh,
                 urgency,
                 assume_yes: yes,
+                with_binaries,
             };
             rebuild::update(&ui, &repo, &opts)
         }

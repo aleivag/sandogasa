@@ -250,6 +250,9 @@ pub struct UpdateOptions {
     /// Answer yes to the fix-it prompts (a missing Debusine workspace,
     /// a source package to rebuild) instead of asking.
     pub assume_yes: bool,
+    /// Upload the binaries the build stage makes along with the source,
+    /// even when nothing in the upload is new to the archive.
+    pub with_binaries: bool,
 }
 
 /// Run the rebuild workflow over the selected branches.
@@ -691,6 +694,9 @@ pub fn update(
         if opts.stages.upload && opts.debusine.is_some() {
             ensure_debusine_ready()?;
         }
+        if opts.stages.upload && opts.with_binaries {
+            sandogasa_cli::require_tools(&[("debsign", "devscripts", None)])?;
+        }
     }
 
     let branch = match &opts.branch {
@@ -749,6 +755,19 @@ pub fn update(
         },
         None => UploadDest::Dput(opts.upload_target.clone()),
     };
+    // Decided before the build, which has to pass -sa when the source
+    // package is new.
+    let binaries = match opts.stages.upload {
+        true => binary_upload(ui, repo, &upload, opts.with_binaries)?,
+        false => false,
+    };
+    if binaries && !matches!(opts.build_suite.as_str(), "unstable" | "sid") {
+        eprintln!(
+            "warning: the binaries are built in the {} chroot; an upload to the \
+             archive should be built against unstable (--build-suite unstable)",
+            opts.build_suite
+        );
+    }
     build_pipeline(
         ui,
         repo,
@@ -761,6 +780,7 @@ pub fn update(
         opts.stages,
         opts.nowait,
         &upload,
+        binaries,
         // The Debian branch uploads to unstable, which already holds
         // the package's history — unless it is being sent somewhere
         // else (mentors, Debusine).
@@ -1085,6 +1105,9 @@ fn rebuild_one(
         stages,
         nowait,
         &upload,
+        // Binary-including uploads of backports come with #321's next
+        // step; a rebuild's uploads stay source-only until then.
+        false,
         orig_required(Some(target_type), &upload),
         chroot_refresh,
         assume_yes,
@@ -1551,6 +1574,7 @@ fn build_pipeline(
     stages: Stages,
     nowait: bool,
     upload: &UploadDest,
+    binaries: bool,
     include_orig: bool,
     chroot_refresh: ChrootRefresh,
     assume_yes: bool,
@@ -1585,7 +1609,15 @@ fn build_pipeline(
                 assume_yes,
             )?;
         }
-        build_stage(ui, repo, build_suite, package, version, chroot_refresh)?;
+        build_stage(
+            ui,
+            repo,
+            build_suite,
+            package,
+            version,
+            chroot_refresh,
+            binaries,
+        )?;
     }
     if stages.lint {
         let (package, version) = pkg_ver.as_ref().unwrap();
@@ -1606,8 +1638,10 @@ fn build_pipeline(
     if stages.upload {
         let (package, version) = pkg_ver.as_ref().unwrap();
         // Likewise for the `.changes` — and here the orig tarball has
-        // to be on offer if the destination can't supply it.
-        if !stages.source {
+        // to be on offer if the destination can't supply it. A
+        // binary-including upload sends pbuilder's `.changes` instead,
+        // which binary_changes_for_upload checks.
+        if !stages.source && !binaries {
             let changes = format!("../{}", plan::changes_filename(package, version));
             ensure_source(
                 ui,
@@ -1619,7 +1653,11 @@ fn build_pipeline(
                 assume_yes,
             )?;
         }
-        upload_stage(ui, repo, package, version, upload, assume_yes)?;
+        let changes = match binaries {
+            true => binary_changes_for_upload(ui, repo, build_suite, package, version)?,
+            false => format!("../{}", plan::changes_filename(package, version)),
+        };
+        upload_stage(ui, repo, package, version, &changes, upload, assume_yes)?;
     }
     if stages.tag {
         tag_stage(ui, repo)?;
@@ -1802,10 +1840,10 @@ fn upload_stage(
     repo: &Path,
     package: &str,
     version: &str,
+    changes: &str,
     dest: &UploadDest,
     assume_yes: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let changes = format!("../{}", plan::changes_filename(package, version));
     match dest {
         UploadDest::Dput(target) => {
             let target = target.as_deref();
@@ -1817,7 +1855,7 @@ fn upload_stage(
             }
             let dest = target.unwrap_or("the default dput target");
             ui.step(&format!("Upload {package} {version} to {dest}"));
-            ui.run_required(&plan::dput_argv(target, &changes), repo)
+            ui.run_required(&plan::dput_argv(target, changes), repo)
         }
         UploadDest::Debusine {
             name,
@@ -1837,10 +1875,181 @@ fn upload_stage(
                 "Upload {package} {version} to Debusine ({workspace}, {workflow})"
             ));
             ui.run_required(
-                &plan::dput_debusine_argv(&workspace, &workflow, &changes),
+                &plan::dput_debusine_argv(&workspace, &workflow, changes),
                 repo,
             )
         }
+    }
+}
+
+/// Whether an upload stays in the Debian archive's own upload queue,
+/// where dak holds anything new for review: ftp-master named outright,
+/// or dput's default target unless `~/.dput.cf` makes another host the
+/// default (a sponsee's is often mentors). mentors, a PPA and Debusine
+/// have no NEW.
+fn uploads_to_archive(dest: &UploadDest) -> bool {
+    match dest {
+        UploadDest::Dput(None) => {
+            let config = dirs::home_dir()
+                .and_then(|home| std::fs::read_to_string(home.join(".dput.cf")).ok())
+                .unwrap_or_default();
+            crate::newqueue::dput_default_host(&config).is_none_or(|h| h == "ftp-master")
+        }
+        UploadDest::Dput(Some(t)) => t == "ftp-master",
+        UploadDest::Debusine { .. } => false,
+    }
+}
+
+/// Decide whether the upload includes binaries: when something in it
+/// is new to the archive, which NEW needs, or when `--with-binaries`
+/// asks for them. The check is one `rmadison` query; when it can't run
+/// (no rmadison, no network, `--dry-run`), the upload stays source-only
+/// unless the flag asked for binaries, and the run says so.
+///
+/// A binary-including upload always carries the orig tarball (the
+/// build passes `-sa`): a new source package needs it, and dak accepts
+/// one it already holds when it is the same file.
+fn binary_upload(
+    ui: &Ui,
+    repo: &Path,
+    dest: &UploadDest,
+    with_binaries: bool,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    let asked = with_binaries;
+    if !uploads_to_archive(dest) {
+        return Ok(asked);
+    }
+    let text = std::fs::read_to_string(repo.join("debian/changelog"))?;
+    let header = changelog::stanza_headers(&text)
+        .into_iter()
+        .next()
+        .ok_or("empty debian/changelog")?;
+    let control = std::fs::read_to_string(repo.join("debian/control"))?;
+    let binaries = crate::newqueue::binary_packages(&control);
+    let mut names = vec![header.package.clone()];
+    names.extend(binaries.iter().filter(|b| **b != header.package).cloned());
+
+    if !ui.dry_run && !sandogasa_cli::tool_exists("rmadison") {
+        eprintln!(
+            "note: rmadison (devscripts) not found, so whether {} is new to the \
+             archive was not checked; pass --with-binaries if it is",
+            header.package
+        );
+        return Ok(asked);
+    }
+    ui.step(&format!(
+        "Check whether {} brings anything new to the archive (NEW needs binaries)",
+        header.package
+    ));
+    let (code, out) = ui.run_capture(&crate::newqueue::rmadison_argv(&names), repo)?;
+    if ui.dry_run {
+        if !with_binaries {
+            eprintln!(
+                "note: --dry-run doesn't run the check, so this shows a source-only \
+                 upload; add --with-binaries to see the upload of one that goes \
+                 through NEW"
+            );
+        }
+        return Ok(asked);
+    }
+    if code != 0 {
+        eprintln!(
+            "warning: rmadison failed (exit {code}), so whether {} is new to the \
+             archive is unknown; pass --with-binaries if it is",
+            header.package
+        );
+        return Ok(asked);
+    }
+    let Some(new) = crate::newqueue::new_names(&header.package, &binaries, &out) else {
+        eprintln!(
+            "warning: rmadison printed lines that are not archive rows, so whether {} \
+             is new to the archive is unknown; pass --with-binaries if it is",
+            header.package
+        );
+        return Ok(asked);
+    };
+    if !new.any() {
+        if with_binaries {
+            println!(
+                "Nothing in {} is new to the archive; including the binaries as --with-binaries asks",
+                header.package
+            );
+        }
+        return Ok(asked);
+    }
+    println!(
+        "{} {}: {}, so the upload includes the binaries the build makes",
+        header.package,
+        header.version,
+        new.describe()
+    );
+    if let Some(note) = crate::newqueue::experimental_note(&new, &header.distribution) {
+        eprintln!("{note}");
+    }
+    if !ui.dry_run {
+        sandogasa_cli::require_tools(&[("debsign", "devscripts", None)])?;
+    }
+    Ok(true)
+}
+
+/// The binary-including `.changes` to upload, signed: the one the
+/// build stage's pbuilder run left in its result directory, checked to
+/// be built from the current commit and to offer the orig tarball. A
+/// missing or outdated one is an error naming the build stage, since
+/// rebuilding binaries is not a step to take unasked.
+fn binary_changes_for_upload(
+    ui: &Ui,
+    repo: &Path,
+    build_suite: &str,
+    package: &str,
+    version: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let dir = plan::pbuilder_result_dir(build_suite).ok_or("$HOME is unset")?;
+    let ver = plan::version_no_epoch(version);
+    let changes = if ui.dry_run {
+        dir.join(format!("{package}_{ver}_{}.changes", host_deb_arch()))
+    } else {
+        let found = crate::newqueue::binary_changes(&dir, package, ver).ok_or_else(|| {
+            format!(
+                "no binary .changes for {package} {version} in {}: run the build stage \
+                 (--stage build,upload)",
+                dir.display()
+            )
+        })?;
+        let shown = found.display().to_string();
+        let reason = match source_state(repo, &shown, true) {
+            SourceState::Ready | SourceState::Missing => None,
+            SourceState::Stale => Some("was built before the current commit"),
+            SourceState::NoOrig => Some("offers no orig tarball (the build passes -sa for it)"),
+        };
+        if let Some(reason) = reason {
+            return Err(format!(
+                "{shown} {reason}: run the build stage again (--stage build,upload)"
+            )
+            .into());
+        }
+        found
+    };
+    let changes = changes.display().to_string();
+    ui.step("Sign the binary-including .changes (pbuilder leaves it unsigned)");
+    ui.run_required(&plan::debsign_argv(&changes), repo)?;
+    Ok(changes)
+}
+
+/// The Debian architecture this binary was built for, which names the
+/// `.changes` a native pbuilder build leaves, for a dry run to show
+/// without running `dpkg --print-architecture`; `<arch>` for one the
+/// table doesn't know.
+fn host_deb_arch() -> &'static str {
+    match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        "x86" => "i386",
+        "powerpc64" => "ppc64el",
+        "riscv64" => "riscv64",
+        "s390x" => "s390x",
+        "loongarch64" => "loong64",
+        _ => "<arch>",
     }
 }
 
@@ -2655,6 +2864,7 @@ fn build_stage(
     package: &str,
     version: &str,
     chroot_refresh: ChrootRefresh,
+    include_orig: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // The chroot's base tarball: create it the first time, otherwise
     // refresh it (per the policy) so the build isn't against stale
@@ -2681,8 +2891,14 @@ fn build_stage(
     }
 
     let dsc = format!("../{}", plan::dsc_filename(package, version));
-    ui.step(&format!("Scratch-build in the {codename} chroot"));
-    ui.run_required(&plan::pbuilder_argv(codename, &dsc), repo)?;
+    match include_orig {
+        true => ui.step(&format!(
+            "Build in the {codename} chroot, with the orig tarball in its \
+             .changes (-sa) for the binary-including upload"
+        )),
+        false => ui.step(&format!("Scratch-build in the {codename} chroot")),
+    }
+    ui.run_required(&plan::pbuilder_argv(codename, &dsc, include_orig), repo)?;
     Ok(())
 }
 
@@ -3285,6 +3501,7 @@ mod tests {
             chroot_refresh: ChrootRefresh::Auto,
             urgency: "medium".to_string(),
             assume_yes: false,
+            with_binaries: false,
         };
         update(&ui_dry(), dir.path(), &opts).unwrap();
     }
@@ -4120,6 +4337,7 @@ mod tests {
             chroot_refresh: ChrootRefresh::Auto,
             urgency: "medium".to_string(),
             assume_yes: false,
+            with_binaries: false,
         };
         update(&ui_dry(), dir.path(), &opts).unwrap();
     }
@@ -4146,6 +4364,7 @@ mod tests {
             chroot_refresh: ChrootRefresh::Auto,
             urgency: "medium".to_string(),
             assume_yes: false,
+            with_binaries: false,
         };
         update(&ui_dry(), dir.path(), &opts).unwrap();
     }
@@ -4476,7 +4695,18 @@ E: damo: an-error\n";
             ChrootRefresh::Force,
             ChrootRefresh::Never,
         ] {
-            build_stage(&ui_dry(), dir.path(), "noble", "damo", "3.2.8-1", refresh).unwrap();
+            for include_orig in [false, true] {
+                build_stage(
+                    &ui_dry(),
+                    dir.path(),
+                    "noble",
+                    "damo",
+                    "3.2.8-1",
+                    refresh,
+                    include_orig,
+                )
+                .unwrap();
+            }
         }
     }
 
@@ -4507,12 +4737,23 @@ E: damo: an-error\n";
         let dir = setup();
         let ui = ui_dry();
         let p = dir.path();
-        upload_stage(&ui, p, "damo", "3.2.8-1", &UploadDest::Dput(None), true).unwrap();
+        let changes = "../damo_3.2.8-1_source.changes";
         upload_stage(
             &ui,
             p,
             "damo",
             "3.2.8-1",
+            changes,
+            &UploadDest::Dput(None),
+            true,
+        )
+        .unwrap();
+        upload_stage(
+            &ui,
+            p,
+            "damo",
+            "3.2.8-1",
+            changes,
             &UploadDest::Dput(Some("ppa:michel/damo".to_string())),
             true,
         )
@@ -4720,6 +4961,7 @@ E: damo: an-error\n";
             chroot_refresh: ChrootRefresh::Auto,
             urgency: "medium".to_string(),
             assume_yes: false,
+            with_binaries: false,
         };
         update(&ui_dry(), p, &opts).unwrap();
         // Packaged from upstream's git: the release tag (from the
@@ -4832,6 +5074,7 @@ E: damo: an-error\n";
             chroot_refresh: ChrootRefresh::Auto,
             urgency: "medium".to_string(),
             assume_yes: false,
+            with_binaries: false,
         };
         update(&ui_dry(), p, &opts).unwrap();
         // Naming a remote that does not exist is an error, not a fallback.

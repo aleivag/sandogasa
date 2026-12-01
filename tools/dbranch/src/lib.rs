@@ -16,6 +16,7 @@ pub mod distroinfo;
 pub mod gbpconf;
 pub mod git;
 pub mod host;
+pub mod newqueue;
 pub mod plan;
 pub mod rebuild;
 pub mod rstdoc;
