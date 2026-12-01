@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### sandogasa-report names a note after when the work was done
+
+A note written after the work it records was named after the time it
+was written: `sandogasa-report note` took the file name
+(`<date>T<HHMM>-<host>.md`) and the year directory from the current
+time, and `--date` set only the `date:` header. Notes of one day are
+listed by file name, so on 2026-12-01 a note on an earlier pull request,
+written after a later upload's, was listed after it, and a `--date` in
+an earlier year put the note under the current year's directory.
+`--date` now also takes a time (`2026-12-01T21:45`, or with a space for
+the `T`) and names the file and picks the year directory as well as
+filling `date:`. A day alone keeps the current time of day; without
+`--date` the note is named after the current time, as before
+(Resolves #329).
+
 ### sandogasa-report lists notes from the same minute in the order written
 
 When several notes were written on one host in the same minute,

@@ -1,6 +1,6 @@
 .ie \n(.g .ds Aq \(aq
 .el .ds Aq '
-.TH sandogasa-report 1 2026-11-29 "sandogasa 0.29.1" "Sandogasa Manual"
+.TH sandogasa-report 1 2026-12-01 "sandogasa 0.29.1" "Sandogasa Manual"
 .SH NAME
 sandogasa\-report \- Activity reporting for Fedora, EPEL, and CentOS SIG packaging work
 .SH SYNOPSIS
@@ -42,8 +42,8 @@ Record a note on why a piece of work was done
 \fB\-\-by\fR \fI<NAME>\fR
 Who wrote the text, when not you (e.g. an assistant, as `Agent:model`)
 .TP
-\fB\-\-date\fR \fI<DATE>\fR
-The day the work was done (YYYY\-MM\-DD, default: today)
+\fB\-\-date\fR \fI<WHEN>\fR
+When the work was done (YYYY\-MM\-DD, or YYYY\-MM\-DDTHH:MM; default: now). It names the note\*(Aqs file and fills its date
 .TP
 \fB\-\-dir\fR \fI<PATH>\fR
 The notes directory to write to, one of those configured (default: the first public one, or for an embargoed note the first private one)

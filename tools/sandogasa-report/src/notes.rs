@@ -14,8 +14,9 @@
 //! Reviewed to unblock the foo update.
 //! ```
 //!
-//! Files live at `<dir>/<year>/<date>T<HHMM>-<host>.md`, in local
-//! time, with `-2`, `-3` appended on a clash within the same minute,
+//! Files live at `<dir>/<year>/<date>T<HHMM>-<host>.md`, named after
+//! the local time the work was done (by default, when the note is
+//! written), with `-2`, `-3` appended on a clash within the same minute,
 //! listed after the first.
 //!
 //! Notes are read from several directories: the public ones, which
@@ -28,7 +29,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use serde::{Deserialize, Serialize};
 
 /// One note.
@@ -108,6 +109,14 @@ pub struct NoteDir {
     /// Kept local, for notes on embargoed work: its notes go only in
     /// reports not to be shared.
     pub private: bool,
+}
+
+/// When the work a note records was done, as `note --date` gives it:
+/// a day, and the time of day when one was given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct When {
+    pub date: NaiveDate,
+    pub time: Option<NaiveTime>,
 }
 
 /// `value` for the `name` header, which has to fit on one line.
@@ -340,11 +349,37 @@ pub fn write_dir<'a>(
     Ok(dir)
 }
 
-/// The file a note written at `now` on `host` goes to, the first one
-/// not taken yet.
-pub fn file_for(dir: &Path, now: NaiveDateTime, host: &str) -> PathBuf {
-    let year = dir.join(now.format("%Y").to_string());
-    let stem = format!("{}-{host}", now.format("%Y-%m-%dT%H%M"));
+/// `note --date`'s value: a day (YYYY-MM-DD), or a day and a time
+/// (YYYY-MM-DDTHH:MM, or with a space for the `T`).
+pub fn parse_when(given: &str) -> Result<When, String> {
+    let given = given.trim();
+    for format in ["%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M"] {
+        if let Ok(at) = NaiveDateTime::parse_from_str(given, format) {
+            return Ok(When {
+                date: at.date(),
+                time: Some(at.time()),
+            });
+        }
+    }
+    NaiveDate::parse_from_str(given, "%Y-%m-%d")
+        .map(|date| When { date, time: None })
+        .map_err(|_| format!("{given:?}: expected YYYY-MM-DD or YYYY-MM-DDTHH:MM"))
+}
+
+/// The time a note is named after: when the work was done, as given,
+/// with the current time of day for a day given alone, or `now`.
+pub fn work_time(when: Option<When>, now: NaiveDateTime) -> NaiveDateTime {
+    match when {
+        None => now,
+        Some(When { date, time }) => date.and_time(time.unwrap_or(now.time())),
+    }
+}
+
+/// The file a note named after `at` (when the work was done) on `host`
+/// goes to, under that year, the first one not taken yet.
+pub fn file_for(dir: &Path, at: NaiveDateTime, host: &str) -> PathBuf {
+    let year = dir.join(at.format("%Y").to_string());
+    let stem = format!("{}-{host}", at.format("%Y-%m-%dT%H%M"));
     let mut path = year.join(format!("{stem}.md"));
     let mut n = 2;
     while path.exists() {
@@ -355,10 +390,10 @@ pub fn file_for(dir: &Path, now: NaiveDateTime, host: &str) -> PathBuf {
 }
 
 /// Write `note` to a new file, never over an existing one.
-pub fn save(dir: &Path, note: &Note, now: NaiveDateTime, host: &str) -> Result<PathBuf, String> {
+pub fn save(dir: &Path, note: &Note, at: NaiveDateTime, host: &str) -> Result<PathBuf, String> {
     use std::io::Write;
     loop {
-        let path = file_for(dir, now, host);
+        let path = file_for(dir, at, host);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
@@ -410,19 +445,19 @@ pub fn text_from(words: &[String], stdin: &mut dyn std::io::Read) -> Result<Stri
 pub fn record(
     dir: &Path,
     note: &Note,
-    now: NaiveDateTime,
+    at: NaiveDateTime,
     host: &str,
     confirm: &mut dyn FnMut(&str) -> Result<bool, String>,
 ) -> Result<Option<PathBuf>, String> {
     let preview = format!(
         "{}\nTo {}\n",
         render(note),
-        file_for(dir, now, host).display()
+        file_for(dir, at, host).display()
     );
     if !confirm(&preview)? {
         return Ok(None);
     }
-    save(dir, note, now, host).map(Some)
+    save(dir, note, at, host).map(Some)
 }
 
 /// Every note under `dir`, oldest first, and a warning for each file
@@ -1986,6 +2021,54 @@ mod tests {
             let err = notes_dir(Some(relative), Some(PathBuf::from("/h")), None).unwrap_err();
             assert!(err.contains("neither absolute"), "{relative}: {err}");
         }
+    }
+
+    #[test]
+    fn date_takes_a_day_or_a_day_and_time() {
+        let with_time = When {
+            date: day("2026-12-01"),
+            time: Some(at("2026-12-01 21:45").time()),
+        };
+        assert_eq!(parse_when("2026-12-01T21:45").unwrap(), with_time);
+        assert_eq!(parse_when(" 2026-12-01 21:45 ").unwrap(), with_time);
+        assert_eq!(
+            parse_when("2026-12-01").unwrap(),
+            When {
+                date: day("2026-12-01"),
+                time: None,
+            }
+        );
+        for bad in [
+            "",
+            "today",
+            "2026-12-01T25:00",
+            "2026-12-01T2145",
+            "12/01/2026",
+        ] {
+            let err = parse_when(bad).unwrap_err();
+            assert!(err.contains("YYYY-MM-DDTHH:MM"), "{bad}: {err}");
+        }
+    }
+
+    #[test]
+    fn a_note_is_named_after_when_the_work_was_done() {
+        let now = at("2027-01-02 09:30");
+        assert_eq!(work_time(None, now), now);
+        assert_eq!(
+            work_time(parse_when("2026-12-01T21:45").ok(), now),
+            at("2026-12-01 21:45")
+        );
+        // A day alone keeps the current time of day.
+        assert_eq!(
+            work_time(parse_when("2026-12-01").ok(), now),
+            at("2026-12-01 09:30")
+        );
+
+        // The file goes under the work's year, named after its time.
+        let dir = tempfile::tempdir().unwrap();
+        let when = work_time(parse_when("2026-12-01T21:45").ok(), now);
+        let path = save(dir.path(), &note(None, "2026-12-01", "late"), when, "box").unwrap();
+        assert_eq!(path, dir.path().join("2026/2026-12-01T2145-box.md"));
     }
 
     #[test]

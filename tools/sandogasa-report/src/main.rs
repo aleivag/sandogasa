@@ -61,9 +61,10 @@ struct NoteArgs {
     #[arg(long, value_name = "NAME")]
     by: Option<String>,
 
-    /// The day the work was done (YYYY-MM-DD, default: today).
-    #[arg(long)]
-    date: Option<NaiveDate>,
+    /// When the work was done (YYYY-MM-DD, or YYYY-MM-DDTHH:MM;
+    /// default: now). It names the note's file and fills its date.
+    #[arg(long, value_name = "WHEN", value_parser = notes::parse_when)]
+    date: Option<notes::When>,
 
     /// The notes directory to write to, one of those configured
     /// (default: the first public one, or for an embargoed note the
@@ -331,7 +332,7 @@ fn run_note(args: &NoteArgs) -> Result<(), String> {
         .transpose()?;
     let host = notes::host()?;
     let text = notes::text_from(&args.text, &mut std::io::stdin())?;
-    let now = chrono::Local::now().naive_local();
+    let at = notes::work_time(args.date, chrono::Local::now().naive_local());
     let one_line = |name, v: &Option<String>| {
         v.as_deref()
             .map(|v| notes::header_value(name, v))
@@ -339,7 +340,7 @@ fn run_note(args: &NoteArgs) -> Result<(), String> {
     };
     let note = notes::Note {
         url: one_line("url", &args.url)?,
-        date: args.date.unwrap_or(now.date()),
+        date: at.date(),
         by: one_line("by", &args.by)?,
         headers: embargo.map(|v| ("embargo".into(), v)).into_iter().collect(),
         text,
@@ -366,7 +367,7 @@ fn run_note(args: &NoteArgs) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         Ok(notes::answered_yes(&answer))
     };
-    match notes::record(dir, &note, now, &host, &mut confirm)? {
+    match notes::record(dir, &note, at, &host, &mut confirm)? {
         Some(path) => println!("{}", path.display()),
         None => eprintln!("Nothing written."),
     }
@@ -1385,6 +1386,29 @@ mod tests {
             Command::Report(args) => args,
             _ => unreachable!(),
         }
+    }
+
+    #[test]
+    fn note_date_takes_a_time() {
+        let date = |given: &str| match Cli::try_parse_from([
+            "sandogasa-report",
+            "note",
+            "--date",
+            given,
+            "why",
+        ])
+        .map(|cli| cli.command)
+        {
+            Ok(Command::Note(args)) => Ok(args.date),
+            Ok(_) => unreachable!(),
+            Err(e) => Err(e.to_string()),
+        };
+        assert_eq!(
+            date("2026-12-01T21:45").unwrap(),
+            notes::parse_when("2026-12-01 21:45").ok()
+        );
+        assert_eq!(date("2026-12-01").unwrap().unwrap().time, None);
+        assert!(date("yesterday").unwrap_err().contains("YYYY-MM-DDTHH:MM"));
     }
 
     fn stored(url: &str, private: bool) -> notes::Stored {

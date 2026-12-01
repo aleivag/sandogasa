@@ -256,6 +256,9 @@ sandogasa-report note --url https://github.com/o/r/pull/12 \
     Reviewed to unblock the foo update
 # No URL, for work no report lists; the text from standard input
 sandogasa-report note --date 2026-11-17 - < mentoring.txt
+# Written later than the work it records
+sandogasa-report note --date 2026-12-01T21:45 --url https://github.com/o/r/pull/13 \
+    Merged so the release can go out
 ```
 
 The note is shown with the file it goes to and written once
@@ -275,10 +278,14 @@ Reviewed to unblock the foo update.
 ```
 
 Files are named `<year>/<date>T<HHMM>-<host>.md` after the local time
-they were written and the machine's short host name, with `-2`, `-3`
-for more in the same minute, so machines syncing the directory never
-write the same file. Notes are listed by `date:`, then by file name,
-a `-2` after the note without a suffix and `-10` after `-9`. Headers other than `url`, `date` and `by` are
+the work was done and the machine's short host name. That time is
+`--date`'s, which takes a day (`2026-12-01`) or a day and a time
+(`2026-12-01T21:45`) and also fills `date:`; a day alone keeps the
+current time of day, and without `--date` it is the current time.
+More notes from one host for the same minute get `-2`, `-3`, so
+machines syncing the directory never write the same file. Notes are
+listed by `date:`, then by file name, a `-2` after the note without a
+suffix and `-10` after `-9`. Headers other than `url`, `date` and `by` are
 kept as they are. Notes go in `[notes] dir` from the per-user overlay (`config` asks for
 it), an absolute path or one starting with `~/` for the home
 directory, else
