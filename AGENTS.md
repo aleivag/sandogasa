@@ -508,7 +508,7 @@ General fedrq pitfalls (side tags, `@koji-src:`, `-F source`, `(none)`, `--force
   catching a feature up for its README or CHANGELOG entry.** Line
   coverage must stay at or above the gate `CONTRIBUTING.md` states,
   ratcheted up as coverage grows with a little headroom left
-  (DEVELOPMENT.md, "The coverage gate, and how it got to 85%").
+  (DEVELOPMENT.md, "The coverage gate, and how it got to 89%").
   Binary `src/main.rs` files are excluded from the measurement
   (`.cargo/config.toml`).
 - **Check coverage of the files a change touches when it closes an

@@ -981,13 +981,15 @@ Compare the host with a package's architecture only through
 `sandogasa_cbs::builds::host_rpm_arch`, since Rust's names are not
 RPM's (see review-prompts `rpm/ecosystem/rust.md`).
 
-## The coverage gate, and how it got to 85%
+## The coverage gate, and how it got to 89%
 
 The gate is raised as coverage grows, with a little headroom so an
 honest refactor does not fight it: 80% at v0.24.0, 81.5% at v0.25.0,
 82% on 2026-10-01, raised to 82.5% the same day once the `ebranch`
-injection work measured 82.59%, and to 85% on 2026-11-12 once a
-coverage sweep measured 86.94%. v0.28.0's release gate measured
+injection work measured 82.59%, to 85% on 2026-11-12 once a
+coverage sweep measured 86.94%, and to 89% on 2026-12-01 at 90.76%,
+with each issue's changed files checked by `make cov-diff` since
+v0.28.0's shortfall. v0.28.0's release gate measured
 81.67%, about 950 lines short, all of it in code added over the release
 (`cbspkg` at 54%, `cpu-sig-tracker`'s jira_issue, mr and sync_updates),
 and every line of it had gone through an issue's commit: reviews check

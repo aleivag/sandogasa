@@ -157,9 +157,9 @@ are `make fmt`, `make clippy`, `make test` and `make packaging-test`.
 The packaging test re-runs the suite the way a packaging build does: no
 external network, and the distro tools (`koji`, `fedrq`, `gbp`, `dput`,
 …) replaced by failing stubs. **Line coverage must stay at or above
-85%**, the gate `make cov` and the release check enforce.
+89%**, the gate `make cov` and the release check enforce.
 `make cov-diff` lists the coverage of each file your change touches
-since it left this repository's `main` and marks any under 85%: add the
+since it left this repository's `main` and marks any under 89%: add the
 missing tests, or say in the pull request why a file can't reach it. In
 a fork's clone, add this repository as a remote and fetch it
 (`git remote add upstream https://github.com/michel-slm/sandogasa`),

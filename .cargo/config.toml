@@ -10,7 +10,7 @@ cov = [
     "test",
     "--workspace",
     "--fail-under-lines",
-    "85",
+    "89",
     "--ignore-filename-regex",
     "src/main\\.rs$",
 ]

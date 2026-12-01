@@ -69,7 +69,7 @@ trajectory-test: ## Test the trajectory report's script
 	python3 -B -m unittest discover -s reports/trajectory
 
 .PHONY: cov
-cov: ## Report test coverage, failing under 85% lines
+cov: ## Report test coverage, failing under 89% lines
 	$(CARGO) llvm-cov clean --workspace
 	$(CARGO) cov
 
