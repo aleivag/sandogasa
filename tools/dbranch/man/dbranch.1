@@ -358,7 +358,11 @@ Stages to run, repeatable or comma\-separated:
   build   pbuilder\-dist scratch build of the .dsc
   lint    lintian on the built source package
   push    git push the branch, then watch its CI
-  upload  dput the built package
+  upload  dput the built package (and, for an NMU,
+          notify)
+  notify  an NMU\*(Aqs follow\-up on its own: the DELAYED
+          mail to its bugs and a note on its merge
+          request, for an upload made earlier
   tag     clean the tree + gbp tag the release
   all     import + copyright + source + build + lint + push
 Defaults to import.

@@ -580,8 +580,10 @@ Like `rpmbuild`'s build stages, `--stage` selects what to run
   Debian wiki, at https://wiki.debian.org/CopyrightReviewTools.
 
   Whether the orig tarball is offered for upload depends on where the
-  package is going. Uploads to the Debian archive — `update` to
-  unstable, proposed-updates and backports, which share one pool — use
+  package is going. Uploads to the Debian archive (dput's default
+  target, unless `~/.dput.cf` sets another `default_host_main`, or
+  `--upload-target ftp-master`) — `update` to unstable,
+  proposed-updates and backports, which share one pool — use
   dpkg's own rule (`-si`): the orig ships with a new upstream version
   and is left out for the revisions after it, which the archive
   resolves from what it already has. Everywhere else it is included
@@ -714,11 +716,30 @@ Like `rpmbuild`'s build stages, `--stage` selects what to run
   `--delayed <days>` sends the upload to the archive's DELAYED queue
   (`dput --delayed <days>`, 0 to 15), and `--delayed none` uploads with no
   delay. An NMU without either asks at a terminal and is refused
-  otherwise. After the upload, `update` prints what is left on the bug
-  tracker, for each bug the entry closes: the `bts tag <bug> + pending`
-  command and a short note that the upload waits in DELAYED. It sends
-  neither. `--delayed` works for a maintainer's upload too, and only
+  otherwise. `--delayed` works for a maintainer's upload too, and only
   with an upload to the archive.
+
+  After an NMU's upload to the archive, `update` does the bookkeeping
+  that follows from it, right after the upload, or on its own with the
+  `notify` stage below. Before mailing a bug about a DELAYED upload it
+  checks that ftp-master lists the upload in the queue (`curl` of
+  `https://ftp-master.debian.org/deferred/status`); until it does, it
+  says so and leaves the mail for a later `--stage notify`. DELAYED/0
+  skips the check, since it is processed at the next queue run.
+
+  - For a DELAYED upload, it checks the tags of the bugs the entry
+    closes (`bts status <bugs> fields:bug_num,tags`), and for each one
+    not yet tagged pending, builds a mail to `<bug>@bugs.debian.org`
+    starting with `Control: tag -1 + pending` and saying how long the
+    upload waits. At a terminal with a desktop session it offers to
+    open the mail with `xdg-email`, so you read and send it from your
+    mail client; otherwise it prints the mail.
+  - It looks for open merge requests whose source branch is the
+    current one and whose head is the commit uploaded, in each GitLab project
+    the remotes point at (the team's, for an NMU prepared on a fork),
+    and, unless one already has a note on this upload, offers to note the
+    upload there with `glab mr note`. At a terminal it asks, defaulting
+    to yes; `--yes` posts; with no terminal it prints the command.
 
   `--with-binaries` includes the binaries when the check finds nothing
   new, or can't run: without `rmadison`, when it fails or prints
@@ -742,6 +763,11 @@ Like `rpmbuild`'s build stages, `--stage` selects what to run
   > If the prompt names several hosts, `ssh-keyscan` each. Don't
   > disable host-key checking — it removes the MITM protection on the
   > upload.
+- **`notify`** (`update` only) — an NMU's bookkeeping on its own, for
+  an upload made earlier or by hand: the DELAYED mail to its bugs and
+  the note on its merge request, described under `upload`. It reads
+  the upload from the top changelog entry, and takes `--delayed` for
+  the queue it went to. **Opt-in** — not part of `all`.
 - **`tag`** — tag the release: remove the `debian/files` that
   `debuild -S` leaves (or run `dh clean` when the tree holds anything
   else), so `gbp tag` sees a clean tree, then `gbp tag`, which

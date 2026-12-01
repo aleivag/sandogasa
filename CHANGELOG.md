@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+### dbranch tells an NMU's bugs and merge request about the upload
+
+After `dbranch update` uploaded an NMU, telling the bug that the fix
+was waiting in DELAYED, and the team's merge request that it was
+uploaded, were left to the packager; libdeflate's NMU for #1145454 sat
+in DELAYED/2 with neither done. `update` now checks the closed bugs'
+tags in one `bts status` query and, for each bug not yet tagged
+pending, builds a mail to `<bug>@bugs.debian.org` that tags it pending
+(`Control: tag -1 + pending`) and says how long the upload waits,
+opened in the mail client with `xdg-email` for the packager to send,
+or printed. It also finds open merge requests from the uploaded
+branch and offers to note the upload there with `glab mr note`. The
+`upload` stage does both after uploading, and the new `notify` stage
+does them on their own, for an upload made earlier or by hand. A bug is
+mailed about a DELAYED upload only once ftp-master's deferred status
+lists the upload, and a merge request gets the note only when its
+head is the commit uploaded. Neither is done twice: a bug already
+tagged pending and a merge request that already has the note are
+skipped.
+`bts reply` was tried for the mail and left aside: in devscripts
+2.26.15 it leaves the bug's address out of the reply (Refs #325).
+
+`--upload-target ftp-master` asked for the orig tarball as a
+mentors upload does, warning when it was missing or, under `--yes`,
+rebuilding the source package; it is now treated as the archive, as
+dput's default target is, and a dput default set to another host in
+`~/.dput.cf` is no longer.
+
 ### dbranch handles non-maintainer uploads and the DELAYED queue
 
 `dbranch update` treated a non-maintainer upload like the maintainer's

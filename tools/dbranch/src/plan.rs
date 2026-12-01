@@ -947,6 +947,124 @@ fn glab_api_argv(project: &GitLabProject, endpoint: &str) -> Vec<String> {
     argv(&["glab", "api", "--hostname", &project.host, endpoint])
 }
 
+/// `glab mr list -R <project> --source-branch <branch> -F json` — the
+/// open merge requests a branch is the source of, in that project.
+/// GitLab filters by branch name across forks, so a fork's branch is
+/// found from the team project it targets.
+pub fn glab_mr_list_argv(project: &GitLabProject, branch: &str) -> Vec<String> {
+    argv(&[
+        "glab",
+        "mr",
+        "list",
+        "-R",
+        &project.url,
+        "--source-branch",
+        branch,
+        "-F",
+        "json",
+    ])
+}
+
+/// `glab mr note create <iid> -R <project> -m <message>` — comment on a
+/// merge request. `create` is the current form; glab releases without
+/// it take the deprecated `glab mr note <iid> -m`, which `create: false`
+/// gives (see [`glab_has_note_create`]). `iid` is a merge request's
+/// number, or a placeholder in a dry run.
+pub fn glab_mr_note_argv(
+    project: &GitLabProject,
+    iid: &str,
+    message: &str,
+    create: bool,
+) -> Vec<String> {
+    let mut v = argv(&["glab", "mr", "note"]);
+    if create {
+        v.push("create".to_string());
+    }
+    v.extend(argv(&[iid, "-R", &project.url, "-m", message]));
+    v
+}
+
+/// `glab api --hostname <host> --paginate <project>/merge_requests/<iid>/notes`
+/// — a merge request's notes, through the API, which old and new glab
+/// releases alike can call (`glab mr note list` is new and experimental).
+pub fn glab_mr_notes_argv(project: &GitLabProject, iid: u64) -> Vec<String> {
+    let endpoint = format!(
+        "projects/{}/merge_requests/{iid}/notes?per_page=100",
+        project.api_id()
+    );
+    argv(&[
+        "glab",
+        "api",
+        "--hostname",
+        &project.host,
+        "--paginate",
+        &endpoint,
+    ])
+}
+
+/// Whether any note in `glab api` notes output starts with `prefix`
+/// as a whole: what follows is the end, a space, a comma, or a final
+/// `.`, so the prefix for version `1-1.1` doesn't match a note for
+/// `1-1.10`. The output can be several JSON arrays, one per page.
+pub fn notes_start_with(json: &str, prefix: &str) -> bool {
+    let whole = |body: &str| {
+        body.trim().strip_prefix(prefix).is_some_and(|rest| {
+            rest.is_empty()
+                || rest.starts_with([' ', ','])
+                || (rest.starts_with('.') && rest[1..].starts_with(char::is_whitespace))
+                || rest == "."
+        })
+    };
+    serde_json::Deserializer::from_str(json)
+        .into_iter::<serde_json::Value>()
+        .map_while(Result::ok)
+        .filter_map(|page| page.as_array().cloned())
+        .flatten()
+        .any(|note| note.get("body").and_then(|b| b.as_str()).is_some_and(whole))
+}
+
+/// `glab mr note --help` — lists `create` among its commands where
+/// glab has it (1.93.0 and later).
+pub fn glab_mr_note_help_argv() -> Vec<String> {
+    argv(&["glab", "mr", "note", "--help"])
+}
+
+/// Whether `glab mr note --help` lists a `create` command. Asking
+/// `glab mr note create --help` instead would not tell: an older glab
+/// takes `create` as a merge request and prints `mr note`'s help.
+pub fn glab_has_note_create(help: &str) -> bool {
+    help.lines()
+        .map(str::trim_start)
+        .any(|l| l == "create" || l.starts_with("create "))
+}
+
+/// An open merge request, from `glab mr list -F json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenMr {
+    pub iid: u64,
+    pub web_url: String,
+    /// The head commit of its source branch.
+    pub sha: String,
+}
+
+/// The merge requests in `glab mr list -F json` output; empty when the
+/// JSON is empty or unparseable.
+pub fn open_mrs(json: &str) -> Vec<OpenMr> {
+    let Ok(serde_json::Value::Array(items)) = serde_json::from_str(json) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|mr| {
+            Some(OpenMr {
+                iid: mr.get("iid")?.as_u64()?,
+                web_url: mr.get("web_url")?.as_str()?.to_string(),
+                sha: mr.get("sha")?.as_str()?.to_string(),
+            })
+        })
+        .collect()
+}
+
 /// One CI pipeline's identity and state, parsed from glab's JSON.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PipelineInfo {
@@ -1197,6 +1315,83 @@ mod tests {
             dput_argv(None, "../damo_1_source.changes"),
             ["dput", "../damo_1_source.changes"]
         );
+        let team =
+            GitLabProject::from_remote_url("https://salsa.debian.org/deflate-team/libdeflate.git")
+                .unwrap();
+        assert_eq!(
+            glab_mr_list_argv(&team, "fix-ftbfs"),
+            [
+                "glab",
+                "mr",
+                "list",
+                "-R",
+                "https://salsa.debian.org/deflate-team/libdeflate.git",
+                "--source-branch",
+                "fix-ftbfs",
+                "-F",
+                "json"
+            ]
+        );
+        assert_eq!(
+            glab_mr_note_argv(&team, "7", "Uploaded.", true)[..5],
+            ["glab", "mr", "note", "create", "7"]
+        );
+        assert_eq!(glab_mr_note_help_argv(), ["glab", "mr", "note", "--help"]);
+        assert_eq!(
+            glab_mr_notes_argv(&team, 7),
+            [
+                "glab",
+                "api",
+                "--hostname",
+                "salsa.debian.org",
+                "--paginate",
+                "projects/deflate-team%2Flibdeflate/merge_requests/7/notes?per_page=100"
+            ]
+        );
+        let pages = r#"[{"body": "LGTM"}][{"body": "Uploaded as x 1-1.1 to DELAYED/2."}]"#;
+        assert!(notes_start_with(pages, "Uploaded as x 1-1.1"));
+        assert!(!notes_start_with(pages, "Uploaded as x 1-1.2"));
+        assert!(!notes_start_with("", "Uploaded"));
+        // A longer version that starts with this one is another upload.
+        let later = r#"[{"body": "Uploaded as x 1-1.10 to DELAYED/2."}]"#;
+        assert!(!notes_start_with(later, "Uploaded as x 1-1.1"));
+        assert!(notes_start_with(later, "Uploaded as x 1-1.10"));
+        for body in ["Uploaded as x 1-1.1.", "Uploaded as x 1-1.1, closing y."] {
+            let page = format!(r#"[{{"body": "{body}"}}]"#);
+            assert!(notes_start_with(&page, "Uploaded as x 1-1.1"), "{body}");
+        }
+        assert!(glab_has_note_create(
+            "  COMMANDS\n    create [<id> | <branch>] [--flags]   Create a comment\n"
+        ));
+        assert!(!glab_has_note_create(
+            "Add a comment or note to merge request\n\nUSAGE\n  glab mr note [<id> | <branch>] [flags]\n"
+        ));
+        assert_eq!(
+            glab_mr_note_argv(&team, "7", "Uploaded.", false),
+            [
+                "glab",
+                "mr",
+                "note",
+                "7",
+                "-R",
+                "https://salsa.debian.org/deflate-team/libdeflate.git",
+                "-m",
+                "Uploaded."
+            ]
+        );
+        assert_eq!(
+            open_mrs(
+                r#"[{"iid": 7, "web_url": "https://x/-/merge_requests/7", "sha": "abc"},
+                    {"iid": "bad"}]"#
+            ),
+            [OpenMr {
+                iid: 7,
+                web_url: "https://x/-/merge_requests/7".to_string(),
+                sha: "abc".to_string()
+            }]
+        );
+        assert!(open_mrs("").is_empty());
+        assert!(open_mrs("{}").is_empty());
         assert_eq!(
             dput_delayed_argv(None, Some(2), "../libdeflate_1.25-1.1_source.changes"),
             [

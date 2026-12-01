@@ -66,6 +66,10 @@ pub struct Stages {
     pub lint: bool,
     pub push: bool,
     pub upload: bool,
+    /// `update` only: an NMU's bookkeeping (the bug mail, the merge
+    /// request note) on its own, for an upload made earlier or by hand.
+    /// The `upload` stage does it too, right after uploading.
+    pub notify: bool,
     pub tag: bool,
 }
 
@@ -84,6 +88,7 @@ impl Stages {
             || self.lint
             || self.push
             || self.upload
+            || self.notify
             || self.tag
     }
 }
@@ -113,6 +118,7 @@ fn parse_stages_with(
             "lint" => s.lint = true,
             "push" => s.push = true,
             "upload" => s.upload = true,
+            "notify" if copyright => s.notify = true,
             "tag" => s.tag = true,
             "all" => {
                 // `all` is the build-and-verify flow; `upload` and `tag`
@@ -125,14 +131,14 @@ fn parse_stages_with(
                 s.push = true;
             }
             other => {
-                let copyright = if copyright {
-                    "wrap-and-sort, copyright, "
+                let (copyright, notify) = if copyright {
+                    ("wrap-and-sort, copyright, ", "notify, ")
                 } else {
-                    ""
+                    ("", "")
                 };
                 return Err(format!(
-                    "unknown stage '{other}' \
-                     (valid: {head}, {copyright}source, build, lint, push, upload, tag, all)"
+                    "unknown stage '{other}' (valid: {head}, {copyright}source, build, \
+                     lint, push, upload, {notify}tag, all)"
                 ));
             }
         }
@@ -714,14 +720,18 @@ pub fn update(
         None => UploadDest::Dput(opts.upload_target.clone()),
     };
     // Checked before any stage runs: the DELAYED queue is the archive's.
-    match (opts.delayed, opts.stages.upload) {
+    let uploading = opts.stages.upload || opts.stages.notify;
+    match (opts.delayed, uploading) {
         (Some(crate::nmu::Delay::Days(_)), true) if !uploads_to_archive(&upload) => {
             return Err("--delayed uploads to the Debian archive's DELAYED queue, \
                         which this destination does not have"
                 .into());
         }
         (Some(_), false) => {
-            eprintln!("warning: --delayed applies to the upload stage, which this run skips")
+            eprintln!(
+                "warning: --delayed applies to the upload and notify stages, which this \
+                 run skips"
+            )
         }
         _ => {}
     }
@@ -809,20 +819,29 @@ pub fn update(
         // The Debian branch uploads to unstable, which already holds
         // the package's history — unless it is being sent somewhere
         // else (mentors, Debusine).
-        orig_required(None, &upload),
+        orig_required(None, uploads_to_archive(&upload)),
         opts.chroot_refresh,
         // The PPA pre-check can't fire here (update never uploads to a
         // PPA); `-y` answers the source-package and Debusine-workspace
         // prompts, which otherwise warn or fail on a non-tty as usual.
         opts.assume_yes,
     )?;
-    // Only once the archive has the upload: mentors, Debusine or a dry
-    // run leaves nothing for the bug to be pending on.
+    // Only once the archive has the upload (a dry run narrates it):
+    // mentors or Debusine leave nothing for the bug to be pending on.
+    if nmu.is_some() && opts.stages.notify && !uploads_to_archive(&upload) {
+        eprintln!(
+            "note: notify follows up uploads to the Debian archive; this destination \
+             has no DELAYED queue or bug mail to send"
+        );
+    }
     if let Some(nmu) = &nmu
-        && !ui.dry_run
         && uploads_to_archive(&upload)
     {
-        nmu_followup(repo, nmu, delay)?;
+        // The upload is done; nothing after it may make the run look
+        // failed, or invite a retried upload.
+        if let Err(e) = nmu_followup(ui, repo, &branch, nmu, delay, opts.assume_yes) {
+            eprintln!("warning: the NMU's follow-up stopped: {e}");
+        }
     }
     // After the push, when the divergence is published and there is a
     // natural moment to think about sending some of it on.
@@ -1143,7 +1162,7 @@ fn rebuild_one(
         // Binary-including uploads of backports come with #321's next
         // step; a rebuild's uploads stay source-only until then.
         false,
-        orig_required(Some(target_type), &upload),
+        orig_required(Some(target_type), uploads_to_archive(&upload)),
         chroot_refresh,
         assume_yes,
     )
@@ -1172,15 +1191,15 @@ fn rebuild_one(
 /// its own archive, so it is not the pool either.
 ///
 /// `target` is `None` for `update`'s Debian branch, an unstable upload.
-fn orig_required(target: Option<TargetType>, dest: &UploadDest) -> bool {
+fn orig_required(target: Option<TargetType>, to_archive: bool) -> bool {
     match target {
         // A PPA branch never uploads to the Debian archive, whether or
         // not this run has been told which PPA yet.
         Some(TargetType::Ppa) => true,
-        // Unstable, a proposed-update or a backport: dput's default
-        // target is the archive that already holds the orig; being
+        // Unstable, a proposed-update or a backport: the archive (dput's
+        // default, or ftp-master named) already holds the orig; being
         // sent anywhere else means the full source.
-        _ => !matches!(dest, UploadDest::Dput(None)),
+        _ => !to_archive,
     }
 }
 
@@ -1940,7 +1959,7 @@ fn nmu_delay(
     opts: &UpdateOptions,
 ) -> Result<(Option<crate::nmu::Nmu>, crate::nmu::Delay), Box<dyn std::error::Error>> {
     use crate::nmu::Delay;
-    if !opts.stages.upload {
+    if !opts.stages.upload && !opts.stages.notify {
         return Ok((None, Delay::None));
     }
     let archive = uploads_to_archive(dest);
@@ -1977,10 +1996,17 @@ fn nmu_delay(
             Delay::None
         }
         None if opts.assume_yes || !std::io::IsTerminal::is_terminal(&std::io::stdin()) => {
-            return Err(format!(
-                "{package} {version} is a non-maintainer upload: pass --delayed <DAYS> \
-                 for the DELAYED queue, or --delayed none to upload with no delay"
-            )
+            return Err(match opts.stages.upload {
+                true => format!(
+                    "{package} {version} is a non-maintainer upload: pass --delayed \
+                     <DAYS> for the DELAYED queue, or --delayed none to upload with no \
+                     delay"
+                ),
+                false => format!(
+                    "{package} {version} is a non-maintainer upload: pass --delayed \
+                     <DAYS|none> to say which queue it was uploaded to"
+                ),
+            }
             .into());
         }
         None => {
@@ -2000,7 +2026,11 @@ fn nmu_delay(
                 .collect();
             let picked = ui
                 .choose(
-                    "How long should the NMU wait before it enters the archive?",
+                    if opts.stages.upload {
+                        "How long should the NMU wait before it enters the archive?"
+                    } else {
+                        "Which DELAYED queue was the NMU uploaded to?"
+                    },
                     &labels,
                 )
                 .ok_or("no delay chosen; aborted")?;
@@ -2010,22 +2040,271 @@ fn nmu_delay(
     Ok((Some(nmu), delay))
 }
 
-/// After an NMU's upload, print what is left to do on its bugs, which
-/// dbranch doesn't send: the `bts` tag and, for a DELAYED upload, the
-/// note saying how long it waits.
+/// After an NMU's upload, the bookkeeping that follows from it: tell
+/// each closed bug that the fix waits in DELAYED (and tag it pending),
+/// and note the upload on the merge request the NMU was prepared in.
+/// Neither is sent unasked, and neither failing undoes the upload, so
+/// both warn rather than fail the run.
 fn nmu_followup(
+    ui: &Ui,
     repo: &Path,
+    branch: &str,
     nmu: &crate::nmu::Nmu,
     delay: crate::nmu::Delay,
+    assume_yes: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (package, version) = top_package_version(repo)?;
-    let lines = crate::nmu::followup(nmu, &package, &version, delay);
-    if lines.is_empty() {
+    // The bug is told only once ftp-master lists the upload. DELAYED/0
+    // is processed at the next queue run, usually before it is listed.
+    if let crate::nmu::Delay::Days(days) = delay
+        && !nmu.closes.is_empty()
+        && (days == 0 || in_deferred_queue(ui, repo, &package, &version)?)
+    {
+        let pending = pending_bugs(ui, repo, &nmu.closes)?;
+        for bug in nmu.closes.iter().filter(|b| !pending.contains(b)) {
+            let mail = crate::nmu::delayed_mail(*bug, &package, &version, days);
+            tell_bug(ui, repo, &mail, assume_yes)?;
+        }
+    }
+    let note = crate::nmu::mr_note(&package, &version, delay, &nmu.closes);
+    let prefix = crate::nmu::mr_note_prefix(&package, &version);
+    note_merge_requests(ui, repo, branch, &note, &prefix, assume_yes)
+}
+
+/// Whether ftp-master lists the upload in its DELAYED queue, which is
+/// what the bug mail and the merge request note announce. Not listed
+/// means not there yet (the list lags an upload made moments ago) or
+/// already processed, so the bug mail waits for a later `--stage
+/// notify`. When the list can't be fetched, the answer is unknown and
+/// it goes ahead.
+fn in_deferred_queue(
+    ui: &Ui,
+    repo: &Path,
+    package: &str,
+    version: &str,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    if !ui.dry_run && !sandogasa_cli::tool_exists("curl") {
+        eprintln!("note: curl not found, so the DELAYED queue was not checked");
+        return Ok(true);
+    }
+    ui.step(&format!(
+        "Check that {package} {version} is in the DELAYED queue"
+    ));
+    status_line(ui, "Checking ftp-master's DELAYED queue ...");
+    let argv = crate::nmu::deferred_status_argv();
+    ui.show_command(&argv);
+    if ui.dry_run {
+        return Ok(true);
+    }
+    ui.pause_if_explain();
+    let (code, out, _) = ui.run_query(&argv, repo)?;
+    if code != 0 {
+        eprintln!(
+            "warning: fetching the DELAYED queue failed (exit {code}); going ahead without it"
+        );
+        return Ok(true);
+    }
+    match crate::nmu::deferred_entry(&out, package, version) {
+        Some(entry) => {
+            println!(
+                "{package} {version} is in the DELAYED queue until {} ({} left)",
+                entry.until, entry.remaining
+            );
+            Ok(true)
+        }
+        None => {
+            eprintln!(
+                "{package} {version} is not in ftp-master's DELAYED queue: not listed yet, \
+                 or already processed. The bug mail waits; run --stage notify once it is \
+                 listed (once processed, the upload's Closes: has told the bug)."
+            );
+            Ok(false)
+        }
+    }
+}
+
+/// Say what a slow query is doing, in a run that doesn't narrate its
+/// steps (the narration already does).
+fn status_line(ui: &Ui, line: &str) {
+    if !ui.explain && !ui.dry_run {
+        eprintln!("{line}");
+    }
+}
+
+/// The closed bugs already tagged pending, which need no DELAYED mail:
+/// an nmudiff sent with the upload tags them. Empty when the query
+/// can't run or fails, so every bug gets its mail offered.
+fn pending_bugs(
+    ui: &Ui,
+    repo: &Path,
+    bugs: &[u32],
+) -> Result<Vec<u32>, Box<dyn std::error::Error>> {
+    let argv = crate::nmu::bts_status_argv(bugs);
+    if !ui.dry_run && !sandogasa_cli::tool_exists("bts") {
+        eprintln!("note: bts (devscripts) not found, so the bugs' tags were not checked");
+        return Ok(Vec::new());
+    }
+    ui.step("Check which of the bugs the NMU closes are tagged pending already");
+    status_line(ui, "Checking the closed bugs' tags with bts status ...");
+    let (code, out) = ui.run_capture(&argv, repo)?;
+    if code != 0 {
+        eprintln!("warning: bts status failed (exit {code}); offering the mail for every bug");
+        return Ok(Vec::new());
+    }
+    Ok(crate::nmu::pending_bugs(&out))
+}
+
+/// Offer the DELAYED mail for one bug: open it in the mail client with
+/// `xdg-email` (at a terminal, defaulting to yes; `--yes` opens it), or
+/// print it where there is no client to open it in or no terminal.
+fn tell_bug(
+    ui: &Ui,
+    repo: &Path,
+    mail: &crate::nmu::DelayedMail,
+    assume_yes: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    ui.step(&format!(
+        "Tell {} the upload waits in DELAYED, tagging it pending (Control: tag -1 + pending)",
+        mail.to
+    ));
+    let argv = crate::nmu::xdg_email_argv(mail);
+    if ui.dry_run {
+        ui.show_command(&argv);
         return Ok(());
     }
-    println!("\nOn the bug tracker, to do by hand (dbranch sends nothing there):");
-    for line in lines {
+    let desktop = ["WAYLAND_DISPLAY", "DISPLAY"]
+        .iter()
+        .any(|v| std::env::var_os(v).is_some_and(|x| !x.is_empty()));
+    let terminal = std::io::IsTerminal::is_terminal(&std::io::stdin());
+    let open = sandogasa_cli::tool_exists("xdg-email")
+        && desktop
+        && terminal
+        && (assume_yes || ui.confirm("Open this mail in your mail client to send?"));
+    if open {
+        if ui.run(&argv, repo)? {
+            return Ok(());
+        }
+        eprintln!("warning: xdg-email could not open the mail; here it is to send by hand");
+    }
+    println!("Send this mail (dbranch sends nothing to the bug tracker):");
+    println!("    To: {}", mail.to);
+    println!("    Subject: {}", mail.subject);
+    println!();
+    for line in mail.body.lines() {
         println!("    {line}");
+    }
+    Ok(())
+}
+
+/// Note the upload on each open merge request `branch` is the source
+/// of, in any GitLab project the repository's remotes point at (the
+/// team's, for an NMU prepared on a fork). A merge request with a note
+/// starting with `prefix`, this upload's, is not noted again. At a
+/// terminal it asks, defaulting to yes; `--yes` posts; with no terminal
+/// it prints the command.
+fn note_merge_requests(
+    ui: &Ui,
+    repo: &Path,
+    branch: &str,
+    note: &str,
+    prefix: &str,
+    assume_yes: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if !ui.dry_run && !sandogasa_cli::tool_exists("glab") {
+        eprintln!("note: glab not found, so no merge request was looked for");
+        return Ok(());
+    }
+    let mut projects: Vec<GitLabProject> = Vec::new();
+    for remote in git::remotes(repo) {
+        if let Some(project) = git::remote_url(repo, &remote)
+            .as_deref()
+            .and_then(GitLabProject::from_remote_url)
+            // glab speaks to GitLab instances (Salsa among them), not GitHub.
+            && project.host != "github.com"
+            && !projects
+                .iter()
+                .any(|p| p.host == project.host && p.path == project.path)
+        {
+            projects.push(project);
+        }
+    }
+    if projects.is_empty() {
+        return Ok(());
+    }
+    ui.step(&format!(
+        "Look for merge requests from {branch}, to note the upload"
+    ));
+    status_line(ui, &format!("Looking for merge requests from {branch} ..."));
+    let head = git::rev_parse(repo, "HEAD");
+    let mut found = Vec::new();
+    for project in &projects {
+        let argv = plan::glab_mr_list_argv(project, branch);
+        ui.show_command(&argv);
+        if ui.dry_run {
+            // What a real run would post, on each merge request it finds
+            // there whose head is the commit uploaded.
+            ui.show_command(&plan::glab_mr_note_help_argv());
+            ui.show_command(&plan::glab_mr_note_argv(project, "<iid>", note, true));
+            continue;
+        }
+        ui.pause_if_explain();
+        // stdout alone: glab's notices on stderr would spoil the JSON.
+        let (code, out, _) = ui.run_query(&argv, repo)?;
+        if code != 0 {
+            eprintln!(
+                "warning: glab mr list failed for {} (exit {code}); no note posted there",
+                project.path
+            );
+            continue;
+        }
+        // Only a merge request whose head is the commit uploaded: another
+        // fork's branch of the same name, or one that has moved on, is
+        // not this upload.
+        for mr in plan::open_mrs(&out) {
+            if head.as_deref() == Some(mr.sha.as_str()) {
+                found.push((project.clone(), mr));
+            } else {
+                eprintln!(
+                    "note: left out {}: its head {} is not the commit uploaded",
+                    mr.web_url, mr.sha
+                );
+            }
+        }
+    }
+    let terminal = std::io::IsTerminal::is_terminal(&std::io::stdin());
+    // `glab mr note create` where glab has it (1.93.0 and later, which
+    // deprecated `-m` on the bare `glab mr note`); older releases,
+    // Debian's 1.53 among them, take `glab mr note <iid> -m`.
+    let create = !found.is_empty()
+        && ui
+            .run_query(&plan::glab_mr_note_help_argv(), repo)
+            .is_ok_and(|(code, help, _)| code == 0 && plan::glab_has_note_create(&help));
+    for (project, mr) in found {
+        // A note on this upload from an earlier run, or posted by hand.
+        let notes = plan::glab_mr_notes_argv(&project, mr.iid);
+        match ui.run_query(&notes, repo) {
+            Ok((0, json, _)) if plan::notes_start_with(&json, prefix) => {
+                println!("{} has a note on this upload already", mr.web_url);
+                continue;
+            }
+            Ok((0, _, _)) => {}
+            _ => eprintln!(
+                "warning: could not read the notes on {}, so a note there may repeat one",
+                mr.web_url
+            ),
+        }
+        let argv = plan::glab_mr_note_argv(&project, &mr.iid.to_string(), note, create);
+        println!("Note for {}:\n    {note}", mr.web_url);
+        let post = assume_yes || (terminal && ui.confirm("Post this note?"));
+        if !post {
+            println!("To post it later:");
+            crate::ui::print_command(&argv);
+            continue;
+        }
+        ui.step(&format!("Note the upload on {}", mr.web_url));
+        if !ui.run(&argv, repo)? {
+            eprintln!("warning: posting the note on {} failed", mr.web_url);
+        }
     }
     Ok(())
 }
@@ -2036,13 +2315,17 @@ fn nmu_followup(
 /// default (a sponsee's is often mentors). mentors, a PPA and Debusine
 /// have no NEW.
 fn uploads_to_archive(dest: &UploadDest) -> bool {
+    let config = dirs::home_dir()
+        .and_then(|home| std::fs::read_to_string(home.join(".dput.cf")).ok())
+        .unwrap_or_default();
+    is_archive(dest, crate::newqueue::dput_default_host(&config).as_deref())
+}
+
+/// [`uploads_to_archive`] for a known dput default host (`None` when
+/// the configuration sets none, leaving dput's own, ftp-master).
+fn is_archive(dest: &UploadDest, dput_default: Option<&str>) -> bool {
     match dest {
-        UploadDest::Dput(None) => {
-            let config = dirs::home_dir()
-                .and_then(|home| std::fs::read_to_string(home.join(".dput.cf")).ok())
-                .unwrap_or_default();
-            crate::newqueue::dput_default_host(&config).is_none_or(|h| h == "ftp-master")
-        }
+        UploadDest::Dput(None) => dput_default.is_none_or(|h| h == "ftp-master"),
         UploadDest::Dput(Some(t)) => t == "ftp-master",
         UploadDest::Debusine { .. } => false,
     }
@@ -3440,6 +3723,7 @@ mod tests {
         lint: false,
         push: false,
         upload: false,
+        notify: false,
         tag: false,
     };
     const BUILD: Stages = Stages {
@@ -3452,6 +3736,7 @@ mod tests {
         lint: false,
         push: false,
         upload: false,
+        notify: false,
         tag: false,
     };
 
@@ -3471,6 +3756,7 @@ mod tests {
                 push: true,
                 // `all` excludes upload/tag (deliberate, opt-in).
                 upload: false,
+                notify: false,
                 tag: false,
             }
         );
@@ -3515,6 +3801,23 @@ mod tests {
     /// needed, and absent from `all` because reformatting somebody's
     /// packaging unasked is the thing `clone --wrap-and-sort` is
     /// opt-in to avoid.
+    #[test]
+    fn notify_is_an_update_stage_of_its_own() {
+        assert_eq!(
+            parse_update_stages(&["notify".to_string()]).unwrap(),
+            Stages {
+                notify: true,
+                ..Stages::default()
+            }
+        );
+        assert!(!parse_update_stages(&["all".to_string()]).unwrap().notify);
+        assert!(
+            parse_stages(&["notify".to_string()])
+                .unwrap_err()
+                .contains("unknown stage 'notify'")
+        );
+    }
+
     #[test]
     fn wrap_and_sort_is_opt_in_and_never_in_all() {
         assert_eq!(
@@ -4614,41 +4917,57 @@ mod tests {
         // that holds before a --ppa has even been named.
         assert!(orig_required(
             Some(TargetType::Ppa),
-            &UploadDest::Dput(Some("ppa:m/x".to_string()))
+            is_archive(&UploadDest::Dput(Some("ppa:m/x".to_string())), None)
         ));
         assert!(orig_required(
             Some(TargetType::Ppa),
-            &UploadDest::Dput(None)
+            is_archive(&UploadDest::Dput(None), None)
         ));
         // A backport, a proposed-update and an `update` to unstable all
         // go to the one Debian archive, whose pool already holds the
         // orig; dak resolves it there without it being uploaded again.
         assert!(!orig_required(
             Some(TargetType::Backports { major: 13 }),
-            &UploadDest::Dput(None)
+            is_archive(&UploadDest::Dput(None), None)
         ));
         assert!(!orig_required(
             Some(TargetType::Proposed { major: 13 }),
-            &UploadDest::Dput(None)
+            is_archive(&UploadDest::Dput(None), None)
         ));
-        assert!(!orig_required(None, &UploadDest::Dput(None)));
+        assert!(!orig_required(
+            None,
+            is_archive(&UploadDest::Dput(None), None)
+        ));
         // Sending a backport somewhere that isn't that pool does need it.
         assert!(orig_required(
             Some(TargetType::Backports { major: 13 }),
-            &UploadDest::Dput(Some("mentors".into()))
+            is_archive(&UploadDest::Dput(Some("mentors".into())), None)
         ));
         // Anywhere else may be meeting this upstream for the first time.
         assert!(orig_required(
             None,
-            &UploadDest::Dput(Some("mentors".into()))
+            is_archive(&UploadDest::Dput(Some("mentors".into())), None)
         ));
         assert!(orig_required(
             None,
-            &UploadDest::Debusine {
-                name: "michelin".to_string(),
-                suite: "sid".to_string(),
-                project: None,
-            }
+            is_archive(
+                &UploadDest::Debusine {
+                    name: "michelin".to_string(),
+                    suite: "sid".to_string(),
+                    project: None,
+                },
+                None
+            )
+        ));
+        // ftp-master named outright is that archive too, and a dput
+        // default set to mentors is not.
+        assert!(!orig_required(
+            None,
+            is_archive(&UploadDest::Dput(Some("ftp-master".into())), None)
+        ));
+        assert!(orig_required(
+            None,
+            is_archive(&UploadDest::Dput(None), Some("mentors"))
         ));
     }
 

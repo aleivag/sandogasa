@@ -32,6 +32,31 @@ pub struct Nmu {
     pub problems: Vec<String>,
 }
 
+/// The mail telling a bug that its fix waits in DELAYED: to
+/// `<bug>@bugs.debian.org`, which reaches the maintainer and the bug
+/// log, carrying `Control: tag -1 + pending` so one mail does both.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DelayedMail {
+    pub to: String,
+    pub subject: String,
+    /// The body, wrapped for mail.
+    pub body: String,
+}
+
+/// An upload waiting in the archive's DELAYED queue, from
+/// ftp-master's deferred status.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deferred {
+    /// When it leaves the queue (`Delayed-Until`).
+    pub until: String,
+    /// How long that is from now (`Delay-Remaining`, `1 days 23:57`).
+    pub remaining: String,
+}
+
+/// ftp-master's machine-readable list of the uploads in the DELAYED
+/// queue, the one the deferred uploads page links to.
+pub const DEFERRED_STATUS_URL: &str = "https://ftp-master.debian.org/deferred/status";
+
 /// The longest delay the DELAYED queue offers.
 pub const MAX_DELAY: u8 = 15;
 
@@ -88,37 +113,136 @@ pub fn detect(changelog: &str, control: &str) -> Option<Nmu> {
     })
 }
 
-/// The commands and mail to do on the bug tracker after an NMU is
-/// uploaded, for a person to run. An upload with no delay is in the
-/// archive already, so it gets no DELAYED note, only the tag.
-pub fn followup(nmu: &Nmu, package: &str, version: &str, delay: Delay) -> Vec<String> {
-    let mut lines = Vec::new();
-    if nmu.closes.is_empty() {
-        return lines;
+/// `curl -fsS --max-time 30 <deferred status>` — fetch the DELAYED
+/// queue's contents.
+pub fn deferred_status_argv() -> Vec<String> {
+    ["curl", "-fsS", "--max-time", "30", DEFERRED_STATUS_URL]
+        .map(String::from)
+        .to_vec()
+}
+
+/// The DELAYED queue's entry for `package` at `version`, from the
+/// deferred status: stanzas of `Field: value` lines, one per upload.
+pub fn deferred_entry(status: &str, package: &str, version: &str) -> Option<Deferred> {
+    for stanza in status.split("\n\n") {
+        let field = |name: &str| {
+            stanza
+                .lines()
+                .filter(|l| !l.starts_with([' ', '\t']))
+                .filter_map(|l| l.split_once(':'))
+                .find(|(k, _)| k.trim() == name)
+                .map(|(_, v)| v.trim().to_string())
+        };
+        // The status's Version comes from the .changes, epoch and all;
+        // compare with and without it.
+        let no_epoch = |v: &str| v.split_once(':').map_or(v, |(_, rest)| rest).to_string();
+        if field("Source").as_deref() == Some(package)
+            && field("Version").is_some_and(|v| no_epoch(&v) == no_epoch(version))
+        {
+            return Some(Deferred {
+                until: field("Delayed-Until").unwrap_or_default(),
+                remaining: field("Delay-Remaining").unwrap_or_default(),
+            });
+        }
     }
-    for bug in &nmu.closes {
-        lines.push(format!("bts tag {bug} + pending"));
+    None
+}
+
+/// `bts status <bugs> fields:bug_num,tags` — the closed bugs' tags in
+/// one query, to tell which are already tagged pending (an nmudiff
+/// sent with the upload tags its bug, unless `--no-pending`).
+pub fn bts_status_argv(bugs: &[u32]) -> Vec<String> {
+    let mut v = vec!["bts".to_string(), "status".to_string()];
+    v.extend(bugs.iter().map(u32::to_string));
+    v.push("fields:bug_num,tags".to_string());
+    v
+}
+
+/// The bugs `bts status ... fields:bug_num,tags` reports as tagged
+/// pending. Each bug is a block of `field<TAB>value` lines.
+pub fn pending_bugs(status: &str) -> Vec<u32> {
+    let mut pending = Vec::new();
+    let mut bug = None;
+    for line in status.lines() {
+        match line.split_once('\t') {
+            Some(("bug_num", n)) => bug = n.trim().parse::<u32>().ok(),
+            Some(("tags", tags)) => {
+                if let Some(n) = bug
+                    && tags.split_whitespace().any(|t| t == "pending")
+                {
+                    pending.push(n);
+                }
+            }
+            _ => {}
+        }
     }
-    if let Delay::Days(days) = delay {
-        let to = nmu
-            .closes
+    pending
+}
+
+/// The DELAYED mail for one bug the NMU closes.
+pub fn delayed_mail(bug: u32, package: &str, version: &str, days: u8) -> DelayedMail {
+    let note = match days {
+        // DELAYED/0 is processed at the next queue run, too soon for an
+        // answer to change anything.
+        0 => format!(
+            "I've uploaded an NMU of {package} ({version}), fixing this bug, to \
+             DELAYED/0, so it reaches the archive at the next queue run."
+        ),
+        _ => format!(
+            "I've uploaded an NMU of {package} ({version}), fixing this bug, to \
+             DELAYED/{days}. It reaches the archive in {days} day{s} unless it is \
+             delayed further or cancelled; please tell me if you'd like either.",
+            s = if days == 1 { "" } else { "s" }
+        ),
+    };
+    let mut body = String::from("Control: tag -1 + pending\n\n");
+    for line in wrap(&note, MAIL_WIDTH) {
+        body.push_str(&line);
+        body.push('\n');
+    }
+    DelayedMail {
+        to: format!("{bug}@bugs.debian.org"),
+        subject: format!("{package} {version} uploaded to DELAYED/{days}"),
+        body,
+    }
+}
+
+/// `xdg-email --subject <s> --body <b> <to>` — open the mail in the
+/// desktop's mail client, for the person to read and send.
+pub fn xdg_email_argv(mail: &DelayedMail) -> Vec<String> {
+    vec![
+        "xdg-email".to_string(),
+        "--subject".to_string(),
+        mail.subject.clone(),
+        "--body".to_string(),
+        mail.body.clone(),
+        mail.to.clone(),
+    ]
+}
+
+/// How every note [`mr_note`] writes for this upload starts, so a
+/// merge request that has one already is not noted again.
+pub fn mr_note_prefix(package: &str, version: &str) -> String {
+    format!("Uploaded as a non-maintainer upload of {package} {version}")
+}
+
+/// The note for the merge request the NMU was prepared in, with its
+/// bugs as URLs, since GitLab reads `#N` as one of its own issues.
+pub fn mr_note(package: &str, version: &str, delay: Delay, bugs: &[u32]) -> String {
+    let queue = match delay {
+        Delay::Days(days) => format!(" to DELAYED/{days}"),
+        Delay::None => String::new(),
+    };
+    let mut note = format!("{}{queue}", mr_note_prefix(package, version));
+    if !bugs.is_empty() {
+        let urls: Vec<String> = bugs
             .iter()
-            .map(|bug| format!("{bug}@bugs.debian.org"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        lines.push(format!("To: {to}"));
-        lines.push(format!(
-            "Subject: {package} {version} uploaded to DELAYED/{days}"
-        ));
-        lines.push(String::new());
-        let note = format!(
-            "I've uploaded an NMU of {package} ({version}) to DELAYED/{days}, \
-             with the changes in the debdiff sent earlier. Please tell me if I \
-             should delay it longer or cancel it."
-        );
-        lines.extend(wrap(&note, MAIL_WIDTH));
+            .map(|b| format!("https://bugs.debian.org/{b}"))
+            .collect();
+        note.push_str(&format!(", closing {}", urls.join(", ")));
     }
-    lines
+    note.push('.');
+    note
 }
 
 /// The width a mail body is wrapped at, leaving room for `> ` quoting
@@ -370,33 +494,89 @@ Maintainer: Not The Source <other@example.org>
     }
 
     #[test]
-    fn followup_tags_and_notes_the_delay() {
-        let nmu = Nmu {
-            signer: "m@x".into(),
-            closes: vec![1145454],
-            problems: vec![],
-        };
-        let lines = followup(&nmu, "libdeflate", "1.25-1.1", Delay::Days(2));
-        assert_eq!(lines[0], "bts tag 1145454 + pending");
-        assert_eq!(lines[1], "To: 1145454@bugs.debian.org");
+    fn deferred_entry_matches_source_and_version() {
+        let status = "\
+Changes-file: alire_1.2.1-2.2_source.changes
+Delayed-Until: 2026-12-01 22:28:36
+Delay-Remaining: 0 days 10:33
+Source: alire
+Version: 1.2.1-2.2
+
+Changes-file: libdeflate_1.25-1.1_source.changes
+Location: DEFERRED
+Delayed-Until: 2026-12-03 11:53:05
+Delay-Remaining: 1 days 23:57
+Source: libdeflate
+Version: 1.25-1.1
+Changes:
+ libdeflate (1.25-1.1) unstable; urgency=medium
+ Source: not-a-field
+";
         assert_eq!(
-            lines[2],
-            "Subject: libdeflate 1.25-1.1 uploaded to DELAYED/2"
+            deferred_entry(status, "libdeflate", "1.25-1.1"),
+            Some(Deferred {
+                until: "2026-12-03 11:53:05".to_string(),
+                remaining: "1 days 23:57".to_string(),
+            })
         );
-        assert!(lines[4].contains("DELAYED/2"));
+        assert_eq!(deferred_entry(status, "libdeflate", "1.25-1.2"), None);
+        let epoch = "Source: foo\nVersion: 1:2.3-1.1\nDelayed-Until: x\nDelay-Remaining: y\n";
+        assert!(deferred_entry(epoch, "foo", "1:2.3-1.1").is_some());
+        assert!(deferred_entry(epoch, "foo", "2.3-1.1").is_some());
+        assert_eq!(deferred_entry(status, "not-a-field", "1.25-1.1"), None);
+        assert_eq!(deferred_entry("", "libdeflate", "1.25-1.1"), None);
+        assert_eq!(
+            deferred_status_argv(),
+            ["curl", "-fsS", "--max-time", "30", DEFERRED_STATUS_URL]
+        );
+    }
+
+    #[test]
+    fn bts_status_is_one_query_and_pending_is_read_per_bug() {
+        assert_eq!(
+            bts_status_argv(&[1, 2]),
+            ["bts", "status", "1", "2", "fields:bug_num,tags"]
+        );
+        let out = "bug_num\t1145454\ntags\tforky ftbfs sid patch\n\n\
+                   bug_num\t2\ntags\tpatch pending\n\nbug_num\t3\ntags\t\n";
+        assert_eq!(pending_bugs(out), [2]);
+        assert!(pending_bugs("").is_empty());
+    }
+
+    #[test]
+    fn delayed_mail_tags_and_says_how_long() {
+        let mail = delayed_mail(1145454, "libdeflate", "1.25-1.1", 2);
+        assert_eq!(mail.to, "1145454@bugs.debian.org");
+        assert_eq!(mail.subject, "libdeflate 1.25-1.1 uploaded to DELAYED/2");
+        assert!(mail.body.starts_with("Control: tag -1 + pending\n\n"));
+        assert!(mail.body.contains("in 2 days"));
         assert!(
-            lines[4..].iter().all(|l| l.len() <= MAIL_WIDTH),
-            "{lines:?}"
+            mail.body.lines().all(|l| l.len() <= MAIL_WIDTH),
+            "{}",
+            mail.body
         );
-        assert!(lines.len() > 5, "the note is wrapped: {lines:?}");
+        assert!(
+            delayed_mail(1, "x", "1-1.1", 1)
+                .body
+                .contains("in 1 day unless")
+        );
+        assert_eq!(
+            xdg_email_argv(&mail)[..4],
+            ["xdg-email", "--subject", &mail.subject, "--body"]
+        );
+        assert_eq!(xdg_email_argv(&mail)[5], "1145454@bugs.debian.org");
+    }
 
-        let lines = followup(&nmu, "libdeflate", "1.25-1.1", Delay::None);
-        assert_eq!(lines, ["bts tag 1145454 + pending"]);
-
-        let none = Nmu {
-            closes: vec![],
-            ..nmu
-        };
-        assert!(followup(&none, "libdeflate", "1.25-1.1", Delay::Days(2)).is_empty());
+    #[test]
+    fn mr_note_names_the_queue_and_bug_urls() {
+        assert_eq!(
+            mr_note("libdeflate", "1.25-1.1", Delay::Days(2), &[1145454]),
+            "Uploaded as a non-maintainer upload of libdeflate 1.25-1.1 to DELAYED/2, \
+             closing https://bugs.debian.org/1145454."
+        );
+        assert_eq!(
+            mr_note("x", "1-1.1", Delay::None, &[]),
+            "Uploaded as a non-maintainer upload of x 1-1.1."
+        );
     }
 }

@@ -420,12 +420,65 @@ the upload is in DELAYED.
   import, when that stage runs (a dry run, which writes no entry,
   says it judges the one already there), and otherwise before any
   stage that builds on it.
-- **The BTS steps are printed, not run**: `bts` sends mail, and so does
-  the note, both writes to a public tracker, so `update` prints the
-  `bts tag` command and the note's text after a successful upload to
-  the archive, and sends neither; a dry run, or an upload to mentors or
-  Debusine, leaves nothing for the bug to be pending on. The debdiff, a delay suggested from the bug's severity
-  and age, and cancelling with `dcut` are #325.
+- **The bug is told by one mail, sent by the person**: the note that
+  the upload waits in DELAYED goes to `<bug>@bugs.debian.org`, which
+  reaches the maintainer and the bug log (debbugs
+  `html/Developer.html.in`, "Followup messages"), with `Control: tag -1
+  + pending` in the same mail. `bts tag` alone would not do: a `tags`
+  change sent to control@ notifies nobody (`html/server-control.html.in`).
+  `update` opens the mail with `xdg-email` rather than sending it, so it
+  is read and sent from the person's own client, and prints it where
+  there is no desktop session or terminal.
+  - Bugs already tagged pending are skipped, after one `bts status`
+    query for all of them: an nmudiff sent with the upload (`nmudiff
+    --delay N`, which tags pending unless `--no-pending`) has told them
+    already.
+  - `bts reply <bug> , tag + pending` looks like the tool for this and
+    isn't, in devscripts 2.26.15: it addresses the reply only to the
+    quoted message's author, without the bug's address, and fails
+    unless `~/.cache/devscripts/bts` exists and `--cache-mode=mbox` is
+    given (see TODO.md).
+- **The follow-up is a stage of its own too (`notify`)**, so an upload
+  made by hand, or in an earlier run, gets the same bookkeeping, and
+  the packager can wait until the upload shows in the DELAYED queue
+  before telling the bug. The `upload` stage runs it right after
+  uploading, so the usual flow needs no second command.
+- **The bug is not mailed before ftp-master lists the upload**: for a
+  DELAYED upload, `notify` reads ftp-master's machine-readable deferred
+  status (`/deferred/status`, stanzas with `Source`, `Version`,
+  `Delayed-Until` and `Delay-Remaining`) and mails the bug only when
+  this version is listed, matching `Version` with or without the epoch
+  (the status keeps it, from the `.changes`). The merge request note
+  doesn't wait on it, and DELAYED/0, processed at the next queue run and
+  rarely listed, skips the check. No mail came from ftp-master when libdeflate
+  1.25-1.1 entered DELAYED/2 (2026-12-01), so this listing is the
+  confirmation there is. Not listed means not yet, or already
+  processed (when the upload's `Closes:` has told the bug), and the
+  mail is skipped with a note; a fetch that fails leaves the answer
+  unknown, so it warns and goes ahead.
+- **The merge request note follows from evidence `dbranch` has**: the
+  branch it just uploaded from. `glab mr list --source-branch` over each
+  GitLab remote's project finds the MR, since GitLab matches the source
+  branch across forks; GitHub remotes are skipped. Matching by name
+  alone would also find another fork's MR from a branch of the same
+  name (`debian/latest`), so only an MR whose head is `HEAD`, the commit
+  uploaded, counts; any other is named and left out.
+- **Neither step repeats itself**: a bug already tagged pending gets no
+  mail, and a merge request whose notes (read through `glab api
+  …/merge_requests/<iid>/notes`, which old and new glab both can call)
+  include one starting "Uploaded as a non-maintainer upload of <package>
+  <version>" gets no second note, so `notify` can be rerun safely. The JSON is read from glab's stdout alone, since
+  glab writes notices to stderr. Posting is a forge
+  write, so it asks at a terminal (default yes), posts under `--yes`, and
+  prints the command otherwise. It posts with `glab mr note create`,
+  which glab 1.93.0 added (still marked experimental) while deprecating
+  `-m` on the bare `glab mr note`, and falls back to the bare form when
+  `glab mr note --help` lists no `create` command, as on Debian's glab
+  1.53. Asking `glab mr note create --help` would not tell: an older
+  glab reads `create` as a merge request and prints `mr note`'s help. Neither step failing undoes the upload,
+  so a failed query, a mail client that won't open, or any error in
+  them is a warning, and the run's exit status stays the upload's. Sending the nmudiff, a delay
+  suggested from the bug's severity and age, and `dcut` are still #325.
 
 ### Debusine uploads (`--debusine`)
 
