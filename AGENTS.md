@@ -111,6 +111,11 @@ releases and the tracker to the maintainers.
     (`Refs #N` for a step; with no issue, mark it `no-issue`).
 - **Each step of an issue gets a pull request of its own**, landed
   before the next step is built, so the human can try it in between.
+- **Assign a pull request to the maintainer reviewing it when the
+  review starts**, so others can see it is taken and whose turn it is.
+  An agent asked to review one assigns it to the human it works for
+  (`gh pr edit <n> --add-assignee @me`) as its first step: being asked
+  to review counts as the go-ahead for that write.
 - **Land a pull request by fast-forward when the human says to,
   pushing its exact head commit, and delete its branch only once the
   pull request shows as merged.** GitHub then closes the issue, and the
