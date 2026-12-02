@@ -175,11 +175,17 @@ with the rules in `.markdownlint-cli2.jsonc`.
 - **Write the description by filling in the template**
   (`.github/pull_request_template.md`), not by adding to it: the issue
   goes on its `Fixes #` line (or `Resolves #`, `Refs #`, as above), and
-  no other line links it; what a user of the tool sees differently goes
-  under "What this changes"; and only the boxes that hold are ticked,
-  with a reason for any that doesn't. `gh pr create --body`,
-  `--body-file` and `--fill` leave the template out, so fill in a copy
-  and pass it with `--body-file`.
+  no other line links it, and what a user of the tool sees differently
+  goes under "What this changes". `gh pr create --body`, `--body-file`
+  and `--fill` leave the template out, so fill in a copy and pass it
+  with `--body-file`.
+- **Make every checklist item hold before opening the pull request.**
+  A ticked box says you ran that check on the code you are sending and
+  it passed: `make check`, `make cov-diff` with every changed file at
+  the gate, and the rest. Leave a box unticked only for an item that
+  cannot hold, such as code that only drives an external tool with no
+  way to fake it in a test, and say why on that line. A pull request
+  whose checks were not run before it was opened goes back to you.
 - **Leave "Allow edits by maintainers" checked.** Review here often ends
   with a maintainer adding a commit or two to your branch, rather than a
   round of requests, so the pull request can land with its follow-ups
@@ -190,9 +196,10 @@ with the rules in `.markdownlint-cli2.jsonc`.
   first-time contributor only once a maintainer approves it; later pull
   requests run at once.
 
-A check named *Contribution checks* reports the first two: it fails
-while maintainer edits are off, or while the description links no issue
-and the pull request is not marked `no-issue`. Fix either and it passes
+A check named *Contribution checks* reports the linked issue and
+maintainer edits: it fails while maintainer edits are off, or while the
+description links no issue and the pull request is not marked
+`no-issue`. Fix either and it passes
 on the next push or edit of the description; re-running the old check
 reads the pull request as it was.
 

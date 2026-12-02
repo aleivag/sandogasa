@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
 <!--
 Thanks for contributing. CONTRIBUTING.md explains each item below.
+Tick a box once that check has passed on the code you are sending;
+leave one unticked only if it cannot hold, and say why on its line.
 The "Contribution checks" check fails until the issue is linked and
 "Allow edits by maintainers" is checked.
 -->

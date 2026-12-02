@@ -21,9 +21,13 @@ releases and the tracker to the maintainers.
   sign-off is the human's.
 - **Write the pull request's description by filling in the template,
   not by adding to it**, as `CONTRIBUTING.md`, "Pull requests", says:
-  the issue linked on the template's own `Fixes #` line and no other,
-  and only the boxes that hold ticked. `gh pr create --body` and
-  `--fill` leave the template out.
+  the issue linked on the template's own `Fixes #` line and no other.
+  `gh pr create --body` and `--fill` leave the template out.
+- **Make every checklist item hold before opening the pull request**,
+  as `CONTRIBUTING.md`, "Pull requests", says: a ticked box vouches
+  that you ran that check on the code sent and it passed. Leave one
+  unticked only for an item that cannot hold, with the reason on its
+  line.
 
 ## Committing
 - **Ask before every commit, and commit only once the human says to.**
