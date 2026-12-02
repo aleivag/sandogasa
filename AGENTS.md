@@ -19,6 +19,11 @@ releases and the tracker to the maintainers.
 - **The rules under "Committing" apply to you as well**: ask before
   each commit, and never add a `Signed-off-by` of your own, as the
   sign-off is the human's.
+- **Write the pull request's description by filling in the template,
+  not by adding to it**, as `CONTRIBUTING.md`, "Pull requests", says:
+  the issue linked on the template's own `Fixes #` line and no other,
+  and only the boxes that hold ticked. `gh pr create --body` and
+  `--fill` leave the template out.
 
 ## Committing
 - **Ask before every commit, and commit only once the human says to.**

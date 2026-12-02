@@ -172,9 +172,14 @@ with the rules in `.markdownlint-cli2.jsonc`.
 
 ## Pull requests
 
-- **Link the issue** in the description (`Fixes #123`, `Resolves #123`),
-  as above. The template asks for it, and has a checklist to fill in
-  honestly.
+- **Write the description by filling in the template**
+  (`.github/pull_request_template.md`), not by adding to it: the issue
+  goes on its `Fixes #` line (or `Resolves #`, `Refs #`, as above), and
+  no other line links it; what a user of the tool sees differently goes
+  under "What this changes"; and only the boxes that hold are ticked,
+  with a reason for any that doesn't. `gh pr create --body`,
+  `--body-file` and `--fill` leave the template out, so fill in a copy
+  and pass it with `--body-file`.
 - **Leave "Allow edits by maintainers" checked.** Review here often ends
   with a maintainer adding a commit or two to your branch, rather than a
   round of requests, so the pull request can land with its follow-ups
