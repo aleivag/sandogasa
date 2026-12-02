@@ -64,10 +64,8 @@ service, e.g. `secret-tool lookup application sandogasa service
 gitlab.com`; anything without a keyring to use (no `secret-tool`, no
 Secret Service) goes to `~/.config/cpu-sig-tracker/config.toml`, with
 0600 permissions. A token found in that file is moved to the keyring
-the next time `config` runs. The GitLab token is saved as soon as
-gitlab.com accepts it, so a JIRA or NVD check that fails later in the
-run leaves it saved, and the next run offers it as the saved value.
-The rest is saved at the end of the run. The Jira email is the one the sandogasa
+the next time `config` runs. The GitLab token is saved as soon as it
+has been checked; the rest is saved at the end of the run. The Jira email is the one the sandogasa
 tools share, kept per Jira site in `~/.config/sandogasa/config.toml`
 (beneath it, `/etc/sandogasa/config.toml`):
 

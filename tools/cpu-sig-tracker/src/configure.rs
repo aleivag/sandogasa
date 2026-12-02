@@ -177,8 +177,9 @@ fn save(cfg: &mut Config, before: &[Before]) -> Result<(), Box<dyn std::error::E
     Ok(())
 }
 
-/// Save the GitLab token on its own, once GitLab has accepted it, so a
-/// Jira or NVD check failing later in the run does not lose it.
+/// Save the GitLab token on its own, once it has been checked (and kept,
+/// if GitLab refused it or could not be asked), so a Jira check failing
+/// later in the run does not lose it.
 /// `before` is every slot's state, the GitLab slot's first.
 fn save_gitlab(token: &str, before: &[Before]) -> Result<(), Box<dyn std::error::Error>> {
     let mut cfg = Config {
