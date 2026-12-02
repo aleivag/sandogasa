@@ -840,6 +840,43 @@ mod tests {
         drop(rt);
     }
 
+    /// `--token` for another host keeps the GitLab token unasked and
+    /// unchecked, and saves it at the end with the rest, where it was.
+    #[test]
+    #[serial_test::serial]
+    fn a_token_run_for_another_host_keeps_the_gitlab_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = env(dir.path());
+        clear_keyring();
+        crate::secrets::keyring()
+            .store(&crate::secrets::gitlab(), "glpat-kept")
+            .unwrap();
+        // Only the NVD key is asked about, and skipped.
+        let answers = sandogasa_config::test_support::Answers::new(&[""]);
+        #[derive(clap::Parser)]
+        struct Cli {
+            #[command(flatten)]
+            config: sandogasa_cli::ConfigArgs,
+        }
+        let args = <Cli as clap::Parser>::parse_from([
+            "cpu-sig-tracker",
+            "--token",
+            "services.nvd.nist.gov",
+        ])
+        .config;
+
+        run_inner(&args).unwrap();
+
+        assert_eq!(answers.left(), 0, "{:?}", answers.asked());
+        let kept = crate::secrets::keyring()
+            .lookup(&crate::secrets::gitlab())
+            .unwrap();
+        assert_eq!(kept.as_deref(), Some("glpat-kept"));
+        let file = std::fs::read_to_string(config::config_path()).unwrap_or_default();
+        assert!(!file.contains("glpat"), "{file}");
+        clear_keyring();
+    }
+
     /// A Jira check that fails ends the run, but the GitLab token GitLab
     /// accepted before it is kept, and is offered as the saved one next
     /// time rather than asked for again.
